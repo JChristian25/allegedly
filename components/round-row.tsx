@@ -26,12 +26,14 @@ interface RoundRowProps {
   instant: boolean;
 }
 
+const UNSLOP_EASE = [0.22, 1, 0.36, 1] as const;
+
 const ROUND_PERIOD_LABEL: Record<RoundKey, string> = {
   contributions: "1-year profile calendar",
   consistency: "365-day streaks & rhythm",
   collaboration: "PRs, reviews & issues",
   reach: "Repos, stars & followers",
-  tenure: "Account age (OG tenure)",
+  tenure: "Account age (tenure)",
 };
 
 const ROUND_CODE: Record<RoundKey, string> = {
@@ -43,19 +45,18 @@ const ROUND_CODE: Record<RoundKey, string> = {
 };
 
 function RoundIcon({ roundKey }: { roundKey: RoundKey }) {
+  const iconClass = "size-4 text-muted-foreground";
   switch (roundKey) {
     case "contributions":
-      return <Activity className="size-4 text-lime-400" aria-hidden="true" />;
+      return <Activity className={iconClass} strokeWidth={1.5} aria-hidden="true" />;
     case "consistency":
-      return <Flame className="size-4 text-amber-300" aria-hidden="true" />;
+      return <Flame className={iconClass} strokeWidth={1.5} aria-hidden="true" />;
     case "collaboration":
-      return (
-        <GitPullRequest className="size-4 text-violet-400" aria-hidden="true" />
-      );
+      return <GitPullRequest className={iconClass} strokeWidth={1.5} aria-hidden="true" />;
     case "reach":
-      return <Star className="size-4 text-amber-300" aria-hidden="true" />;
+      return <Star className={iconClass} strokeWidth={1.5} aria-hidden="true" />;
     case "tenure":
-      return <Clock className="size-4 text-emerald-300" aria-hidden="true" />;
+      return <Clock className={iconClass} strokeWidth={1.5} aria-hidden="true" />;
   }
 }
 
@@ -81,47 +82,41 @@ export function RoundRow({ round, left, right, instant }: RoundRowProps) {
 
   return (
     <motion.div
-      initial={instant ? false : { opacity: 0, y: 14 }}
+      initial={instant ? false : { opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: instant ? 0 : 0.25, ease: "easeOut" }}
+      transition={{ duration: instant ? 0 : 0.25, ease: UNSLOP_EASE }}
     >
-      <Card
-        className={cn(
-          "overflow-hidden border border-border/90 bg-card/95 transition-colors",
-          round.winner === "left" && "border-lime-400/35",
-          round.winner === "right" && "border-violet-400/35",
-        )}
-      >
-        <CardHeader className="border-b border-border/65 bg-background/35 pb-3">
+      <Card className="gap-0 overflow-hidden rounded-2xl border border-border bg-card py-0 ring-0">
+        <CardHeader className="border-b border-border p-4 sm:px-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-arcade rounded border border-border bg-secondary px-1.5 py-1 text-[9px] text-foreground">
+              <span className="rounded-md border border-border bg-secondary px-2 py-1 font-mono text-xs font-medium text-foreground">
                 {ROUND_CODE[round.key]}
               </span>
               <RoundIcon roundKey={round.key} />
-              <CardTitle className="text-base font-bold tracking-wide">
+              <CardTitle className="text-base font-medium text-foreground">
                 {round.label}
               </CardTitle>
               <Badge
                 variant="outline"
-                className="font-mono text-[11px] text-muted-foreground"
+                className="font-mono text-xs font-normal text-muted-foreground"
               >
                 {ROUND_PERIOD_LABEL[round.key]}
               </Badge>
             </div>
 
             <div className="flex items-center gap-2">
-              <span className="font-mono text-xs text-muted-foreground">
+              <span className="font-mono text-xs text-muted-foreground tabular-nums">
                 Max {formatTenths(round.maxPoints)}
               </span>
               <Badge
                 variant="outline"
                 className={cn(
-                  "font-mono text-xs font-semibold",
+                  "font-mono text-xs font-medium",
                   round.winner === "left" &&
-                    "border-lime-400/60 bg-lime-400/15 text-lime-300 shadow-[0_0_16px_-4px_rgba(163,230,53,0.55)]",
+                    "border-lime-400/45 bg-lime-400/15 text-lime-300",
                   round.winner === "right" &&
-                    "border-violet-400/60 bg-violet-400/15 text-violet-300 shadow-[0_0_16px_-4px_rgba(167,139,250,0.55)]",
+                    "border-orange-400/45 bg-orange-400/15 text-orange-300",
                   round.winner === "draw" &&
                     "border-border bg-secondary text-secondary-foreground",
                 )}
@@ -132,21 +127,21 @@ export function RoundRow({ round, left, right, instant }: RoundRowProps) {
           </div>
         </CardHeader>
 
-        <CardContent className="space-y-3 pt-4">
-          <div className="grid gap-3.5 sm:grid-cols-2">
+        <CardContent className="p-0">
+          <div className="grid divide-y divide-border sm:grid-cols-2 sm:divide-x sm:divide-y-0">
             {/* Left fighter round gauge */}
             <div
               className={cn(
-                "space-y-2.5 rounded-xl border border-lime-400/25 bg-lime-400/[0.04] p-3.5",
+                "space-y-3 p-4 sm:p-5",
                 round.winner === "left" &&
-                  "arcade-shimmer border-lime-400/50 bg-lime-400/[0.08]",
+                  "bg-[#161a26] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]",
               )}
             >
               <div className="flex items-baseline justify-between gap-2">
-                <span className="truncate font-mono text-xs font-semibold text-lime-300">
+                <span className="truncate font-mono text-xs font-medium text-lime-300">
                   @{left.login}
                 </span>
-                <span className="font-mono text-2xl font-bold text-foreground tabular-nums">
+                <span className="font-mono text-2xl font-medium text-foreground tabular-nums">
                   {formatTenths(round.leftPoints)}
                   <span className="text-xs font-normal text-muted-foreground">
                     {" "}
@@ -155,17 +150,11 @@ export function RoundRow({ round, left, right, instant }: RoundRowProps) {
                 </span>
               </div>
 
-              <div className="relative">
-                <Progress
-                  value={leftPct}
-                  aria-label={`${left.login} ${round.label} score`}
-                  className="h-3.5 rounded-md border border-lime-400/20 bg-zinc-900 [&>[data-slot=progress-indicator]]:bg-gradient-to-r [&>[data-slot=progress-indicator]]:from-lime-500 [&>[data-slot=progress-indicator]]:to-lime-300 [&>[data-slot=progress-indicator]]:shadow-[0_0_12px_rgba(163,230,53,0.65)]"
-                />
-                <div
-                  className="meter-ticks pointer-events-none absolute inset-0 rounded-md"
-                  aria-hidden="true"
-                />
-              </div>
+              <Progress
+                value={leftPct}
+                aria-label={`${left.login} ${round.label} score`}
+                className="h-2 rounded border border-border bg-[#07080d] [&>[data-slot=progress-indicator]]:bg-lime-400"
+              />
 
               <RawMetricBreakdown side="left" roundKey={round.key} fighter={left} />
             </div>
@@ -173,16 +162,16 @@ export function RoundRow({ round, left, right, instant }: RoundRowProps) {
             {/* Right fighter round gauge */}
             <div
               className={cn(
-                "space-y-2.5 rounded-xl border border-violet-400/25 bg-violet-400/[0.04] p-3.5",
+                "space-y-3 p-4 sm:p-5",
                 round.winner === "right" &&
-                  "arcade-shimmer border-violet-400/50 bg-violet-400/[0.08]",
+                  "bg-[#161a26] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]",
               )}
             >
               <div className="flex items-baseline justify-between gap-2">
-                <span className="truncate font-mono text-xs font-semibold text-violet-300">
+                <span className="truncate font-mono text-xs font-medium text-orange-300">
                   @{right.login}
                 </span>
-                <span className="font-mono text-2xl font-bold text-foreground tabular-nums">
+                <span className="font-mono text-2xl font-medium text-foreground tabular-nums">
                   {formatTenths(round.rightPoints)}
                   <span className="text-xs font-normal text-muted-foreground">
                     {" "}
@@ -191,48 +180,48 @@ export function RoundRow({ round, left, right, instant }: RoundRowProps) {
                 </span>
               </div>
 
-              <div className="relative">
-                <Progress
-                  value={rightPct}
-                  aria-label={`${right.login} ${round.label} score`}
-                  className="h-3.5 rounded-md border border-violet-400/20 bg-zinc-900 [&>[data-slot=progress-indicator]]:bg-gradient-to-r [&>[data-slot=progress-indicator]]:from-violet-500 [&>[data-slot=progress-indicator]]:to-violet-300 [&>[data-slot=progress-indicator]]:shadow-[0_0_12px_rgba(167,139,250,0.65)]"
-                />
-                <div
-                  className="meter-ticks pointer-events-none absolute inset-0 rounded-md"
-                  aria-hidden="true"
-                />
-              </div>
+              <Progress
+                value={rightPct}
+                aria-label={`${right.login} ${round.label} score`}
+                className="h-2 rounded border border-border bg-[#07080d] [&>[data-slot=progress-indicator]]:bg-orange-400"
+              />
 
               <RawMetricBreakdown side="right" roundKey={round.key} fighter={right} />
             </div>
           </div>
 
           {round.key === "reach" && (
-            <div className="pt-1">
+            <div className="border-t border-border px-4 py-3 sm:px-5">
               <button
                 type="button"
                 aria-expanded={reposExpanded}
                 aria-controls={reposPanelId}
                 onClick={() => setReposExpanded((prev) => !prev)}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-amber-300/35 bg-amber-300/10 px-3 py-1.5 font-mono text-xs font-medium text-amber-200 transition-colors hover:border-amber-300/60 hover:bg-amber-300/15 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-secondary px-3 py-2 font-mono text-xs font-medium text-foreground transition-colors duration-150 hover:bg-secondary/75 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 {reposExpanded ? (
-                  <ChevronUp className="size-3.5" aria-hidden="true" />
+                  <ChevronUp
+                    className="size-4 text-muted-foreground"
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
                 ) : (
-                  <ChevronDown className="size-3.5" aria-hidden="true" />
+                  <ChevronDown
+                    className="size-4 text-muted-foreground"
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
                 )}
-                {reposExpanded
-                  ? "Hide top repositories"
-                  : "Show top repositories"}
+                {reposExpanded ? "Hide top repositories" : "Show top repositories"}
               </button>
 
               {reposExpanded && (
                 <div
                   id={reposPanelId}
-                  className="mt-3 grid gap-3 rounded-xl border border-border/80 bg-background/70 p-3.5 sm:grid-cols-2"
+                  className="mt-3 grid gap-4 border-t border-border pt-3 sm:grid-cols-2"
                 >
                   <RepoList fighter={left} accent="lime" />
-                  <RepoList fighter={right} accent="violet" />
+                  <RepoList fighter={right} accent="orange" />
                 </div>
               )}
             </div>
@@ -260,19 +249,20 @@ function RawMetricBreakdown({
       return (
         <div
           data-side={side}
-          className="flex flex-wrap items-center gap-2 font-mono text-xs text-muted-foreground tabular-nums"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground tabular-nums"
         >
-          <span className="rounded border border-border/70 bg-background/60 px-2 py-0.5">
-            1y contributions:{" "}
-            <span className="font-semibold text-foreground">
+          <span>
+            1y contribs{" "}
+            <strong className="font-medium text-foreground">
               {m.yearlyContributions.toLocaleString("en-US")}
-            </span>
+            </strong>
           </span>
-          <span className="rounded border border-border/70 bg-background/60 px-2 py-0.5">
-            90d public commits:{" "}
-            <span className="font-semibold text-foreground">
+          <span aria-hidden="true">·</span>
+          <span>
+            90d public commits{" "}
+            <strong className="font-medium text-foreground">
               {m.commits90d.toLocaleString("en-US")}
-            </span>
+            </strong>
           </span>
         </div>
       );
@@ -281,23 +271,27 @@ function RawMetricBreakdown({
       return (
         <div
           data-side={side}
-          className="flex flex-wrap items-center gap-2 font-mono text-xs text-muted-foreground tabular-nums"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground tabular-nums"
         >
-          <span className="rounded border border-border/70 bg-background/60 px-2 py-0.5">
-            Longest streak:{" "}
-            <span className="font-semibold text-foreground">
+          <span>
+            Longest{" "}
+            <strong className="font-medium text-foreground">
               {m.longestStreakDays}d
-            </span>
+            </strong>
           </span>
-          <span className="rounded border border-border/70 bg-background/60 px-2 py-0.5">
-            Active days:{" "}
-            <span className="font-semibold text-foreground">{m.activeDays}d</span>
+          <span aria-hidden="true">·</span>
+          <span>
+            Active{" "}
+            <strong className="font-medium text-foreground">
+              {m.activeDays}d
+            </strong>
           </span>
-          <span className="rounded border border-border/70 bg-background/60 px-2 py-0.5">
-            Current:{" "}
-            <span className="font-semibold text-foreground">
+          <span aria-hidden="true">·</span>
+          <span>
+            Current{" "}
+            <strong className="font-medium text-foreground">
               {m.currentStreakDays}d
-            </span>
+            </strong>
           </span>
         </div>
       );
@@ -306,25 +300,27 @@ function RawMetricBreakdown({
       return (
         <div
           data-side={side}
-          className="flex flex-wrap items-center gap-2 font-mono text-xs text-muted-foreground tabular-nums"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground tabular-nums"
         >
-          <span className="rounded border border-border/70 bg-background/60 px-2 py-0.5">
-            Total PRs:{" "}
-            <span className="font-semibold text-foreground">
+          <span>
+            Total PRs{" "}
+            <strong className="font-medium text-foreground">
               {m.allTimePullRequests.toLocaleString("en-US")}
-            </span>
+            </strong>
           </span>
-          <span className="rounded border border-border/70 bg-background/60 px-2 py-0.5">
-            90d reviews:{" "}
-            <span className="font-semibold text-foreground">
+          <span aria-hidden="true">·</span>
+          <span>
+            90d reviews{" "}
+            <strong className="font-medium text-foreground">
               {m.reviews90d.toLocaleString("en-US")}
-            </span>
+            </strong>
           </span>
-          <span className="rounded border border-border/70 bg-background/60 px-2 py-0.5">
-            Total issues:{" "}
-            <span className="font-semibold text-foreground">
+          <span aria-hidden="true">·</span>
+          <span>
+            Total issues{" "}
+            <strong className="font-medium text-foreground">
               {m.allTimeIssues.toLocaleString("en-US")}
-            </span>
+            </strong>
           </span>
         </div>
       );
@@ -333,25 +329,27 @@ function RawMetricBreakdown({
       return (
         <div
           data-side={side}
-          className="flex flex-wrap items-center gap-2 font-mono text-xs text-muted-foreground tabular-nums"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground tabular-nums"
         >
-          <span className="rounded border border-border/70 bg-background/60 px-2 py-0.5">
-            Stars:{" "}
-            <span className="font-semibold text-foreground">
+          <span>
+            Stars{" "}
+            <strong className="font-medium text-foreground">
               {m.stars.toLocaleString("en-US")}
-            </span>
+            </strong>
           </span>
-          <span className="rounded border border-border/70 bg-background/60 px-2 py-0.5">
-            Repos:{" "}
-            <span className="font-semibold text-foreground">
+          <span aria-hidden="true">·</span>
+          <span>
+            Repos{" "}
+            <strong className="font-medium text-foreground">
               {m.publicRepos.toLocaleString("en-US")}
-            </span>
+            </strong>
           </span>
-          <span className="rounded border border-border/70 bg-background/60 px-2 py-0.5">
-            Followers:{" "}
-            <span className="font-semibold text-foreground">
+          <span aria-hidden="true">·</span>
+          <span>
+            Followers{" "}
+            <strong className="font-medium text-foreground">
               {m.followers.toLocaleString("en-US")}
-            </span>
+            </strong>
           </span>
         </div>
       );
@@ -360,25 +358,27 @@ function RawMetricBreakdown({
       return (
         <div
           data-side={side}
-          className="flex flex-wrap items-center gap-2 font-mono text-xs text-muted-foreground tabular-nums"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-muted-foreground tabular-nums"
         >
-          <span className="rounded border border-border/70 bg-background/60 px-2 py-0.5">
-            Age:{" "}
-            <span className="font-semibold text-foreground">
+          <span>
+            Age{" "}
+            <strong className="font-medium text-foreground">
               {t?.accountAge.label ?? `${Math.floor(m.accountAgeDays / 365)}y`}
-            </span>
+            </strong>
           </span>
-          <span className="rounded border border-border/70 bg-background/60 px-2 py-0.5">
-            Joined:{" "}
-            <span className="font-semibold text-foreground">
+          <span aria-hidden="true">·</span>
+          <span>
+            Joined{" "}
+            <strong className="font-medium text-foreground">
               {t?.accountAge.joinedYear ?? "—"}
-            </span>
+            </strong>
           </span>
-          <span className="rounded border border-border/70 bg-background/60 px-2 py-0.5">
-            Days:{" "}
-            <span className="font-semibold text-foreground">
+          <span aria-hidden="true">·</span>
+          <span>
+            Days{" "}
+            <strong className="font-medium text-foreground">
               {m.accountAgeDays.toLocaleString("en-US")}
-            </span>
+            </strong>
           </span>
         </div>
       );
@@ -390,44 +390,45 @@ function RepoList({
   accent,
 }: {
   fighter: ScoredFighter;
-  accent: "lime" | "violet";
+  accent: "lime" | "orange";
 }) {
   return (
     <div className="min-w-0 space-y-2">
       <p
         className={cn(
-          "font-mono text-xs font-semibold",
-          accent === "lime" ? "text-lime-300" : "text-violet-300",
+          "font-mono text-xs font-medium",
+          accent === "lime" ? "text-lime-300" : "text-orange-300",
         )}
       >
         @{fighter.login} top repos
       </p>
       {fighter.repositories.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          No eligible owned public non-fork repositories.
+          No eligible owned public non-fork repositories
         </p>
       ) : (
-        <ul className="space-y-1.5">
+        <ul className="space-y-2">
           {fighter.repositories.map((repo) => (
             <li
               key={repo.nameWithOwner}
-              className="flex items-center justify-between gap-2 rounded-md border border-border/50 bg-card/60 px-2.5 py-1.5 text-xs transition-colors hover:border-border"
+              className="flex items-center justify-between gap-2 rounded-lg bg-[#07080d] px-3 py-2 text-xs"
             >
               <a
                 href={repo.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex min-w-0 items-center gap-1 font-mono text-foreground/90 underline-offset-4 hover:underline"
+                className="inline-flex min-w-0 items-center gap-2 font-mono text-foreground underline-offset-4 hover:underline"
               >
                 <span className="truncate">{repo.nameWithOwner}</span>
                 <ExternalLink
-                  className="size-3 shrink-0 text-muted-foreground"
+                  className="size-4 shrink-0 text-muted-foreground"
+                  strokeWidth={1.5}
                   aria-hidden="true"
                 />
               </a>
               <div className="flex shrink-0 items-center gap-2 font-mono tabular-nums">
                 {repo.primaryLanguage && (
-                  <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+                  <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                     <span
                       className="size-2 rounded-full"
                       style={{
@@ -438,8 +439,8 @@ function RepoList({
                     {repo.primaryLanguage.name}
                   </span>
                 )}
-                <span className="text-amber-300">
-                  {repo.stargazerCount.toLocaleString("en-US")} ★
+                <span className="text-foreground">
+                  {repo.stargazerCount.toLocaleString("en-US")} stars
                 </span>
               </div>
             </li>

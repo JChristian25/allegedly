@@ -12,6 +12,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Installed AI skill/agent scripts & local Impeccable artifacts:
+    ".agent/**",
+    ".agents/**",
+    ".impeccable/**",
   ]),
 ]);
 

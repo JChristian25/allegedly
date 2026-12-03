@@ -4,14 +4,14 @@
 
 **Drop two handles. Show the receipts.**
 
-Allegedly turns two public GitHub profiles into a stateless, five-round arcade showdown over **Contributions** (30 pts), **Streaks & Consistency** (25 pts), **Collaboration** (20 pts), **Project Reach** (15 pts), and **Account Age** (10 pts), paired with **Most Used Languages**, **GitHub Stats**, and **53-Week Contribution Heatmaps** (including anonymized private activity when visible on the user's public GitHub profile).
+Allegedly turns two public GitHub profiles into a stateless, five-round arcade fighting showdown over **Contributions**, **Streaks & Consistency**, **Collaboration**, **Project Reach**, and **Account Age**, paired with **Fighter Archetypes**, a **5-Axis Stat Radar Chart**, **Most Used Languages**, **53-Week Contribution Heatmaps**, and **Dynamic OpenGraph Share Cards**.
 
-## Stack
+## Features
 
-- **Framework:** Next.js App Router, React, TypeScript, Tailwind CSS
-- **UI & Effects:** shadcn/ui (Radix), Motion for React (`motion/react`), Magic UI (`NumberTicker`, `Confetti`)
-- **Data:** GitHub GraphQL API (`https://api.github.com/graphql`) via Next.js server route (`GET /api/battle`)
-- **Tests:** Vitest (pure handle normalization, scoring, and mocked GitHub adapter/route tests)
+- **3 Battle Modes:** `Standard` (`30 / 25 / 20 / 15 / 10`), `Grind Mode` (`45 / 35 / 10 / 5 / 5`), and `OSS Legend` (`15 / 10 / 30 / 30 / 15`).
+- **2D Fighting Showdown:** HP bars with crimson damage trail, **`HACK!` / `SLASH!` / `SMACK!` / `STAR CRIT!` / `OG SMACK!`** impacts, combo counters, **`FLAWLESS!` / `K.O.!`** finishers, Web Audio retro SFX, and keyboard controls (`Space` Pause, `←`/`→` Step, `M` SFX, `Esc` Skip).
+- **Analytics & Receipts:** Fighter Archetype titles (*GitHub Boss*, *Streak Demon*, *Polyglot Architect*, *PR Machine*, *Star Magnet*, *Open Source OG*, *Commit Crusher*), 5-axis SVG Radar Chart, Most Used Languages stacked bar, and 53-week contribution heatmaps (including anonymized private counts via `.contribs` when public on profile).
+- **Player Select & History:** `Swap P1 ↔ P2`, Quick Picks, `localStorage` Recent Battles, and dynamic `/api/og` PNG share previews for social links.
 
 ## Local Setup
 
@@ -41,7 +41,7 @@ GITHUB_TOKEN=your_fine_grained_public_read_token
 pnpm dev
 ```
 
-Open `http://localhost:3000`, enter two GitHub handles, `@handle` values, or `https://github.com/<handle>` profile URLs, and select **Battle**.
+Open `http://localhost:3000`, pick two GitHub handles, `@handle` values, or `https://github.com/<handle>` profile URLs, choose a battle mode, and hit **BATTLE**.
 
 ## Scripts
 
@@ -56,16 +56,7 @@ pnpm test       # Run Vitest unit and integration tests (no network required)
 
 ## Vercel Deployment
 
-1. Import the repository into Vercel with `pnpm` detected automatically.
-2. Add the server-only environment variable `GITHUB_TOKEN` in **Project Settings → Environment Variables** (Production, Preview, and Development as needed). Never expose this token with a `NEXT_PUBLIC_` prefix.
-3. Successful `GET /api/battle` responses return `Cache-Control: public, max-age=0, s-maxage=300` (5-minute edge cache), while errors return `Cache-Control: no-store`.
-
-## Live GitHub Smoke Test
-
-Verified on **2026-11-30** against the production `pnpm build` / `pnpm start` server using an ephemeral GitHub token (never committed or persisted):
-
-- `GET /` → `HTTP 200`
-- `GET /battle?left=octocat&right=torvalds` → `HTTP 200`
-- `GET /api/battle?left=octocat&right=torvalds` → `HTTP 200 OK`, `Cache-Control: public, max-age=0, s-maxage=300`, 90-day UTC window, both fighters scored (`@octocat` `20.0`, `@torvalds` `62.0`), verdict `@torvalds won by 42.0 points. Their biggest edge was Activity (+40.0).`
-- `GET /api/battle?left=octocat&right=no-such-user-allegedly-99999` → `HTTP 404 Not Found`, `Cache-Control: no-store`, `{ code: "PROFILE_NOT_FOUND", side: "right" }`
-- `GET /api/battle?left=octocat&right=OCTOCAT` → `HTTP 400 Bad Request`, `Cache-Control: no-store`, `{ code: "INVALID_INPUT", side: "both" }`
+1. Import the repository into Vercel (`pnpm` is detected automatically).
+2. Add the server-only environment variable `GITHUB_TOKEN` in **Project Settings → Environment Variables**. Never expose it with a `NEXT_PUBLIC_` prefix.
+3. Optional: set `NEXT_PUBLIC_APP_URL` if deploying to a custom domain so `metadataBase` resolves canonical OpenGraph share URLs cleanly (`VERCEL_PROJECT_PRODUCTION_URL` / `VERCEL_URL` are supported automatically).
+4. Successful `GET /api/battle` and `GET /api/og` responses return `Cache-Control: public, max-age=0, s-maxage=300, stale-while-revalidate=600`, while errors return `Cache-Control: no-store`.

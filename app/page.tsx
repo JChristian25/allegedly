@@ -1,4 +1,5 @@
 import { BattleForm } from "@/components/battle-form";
+import { parseBattleMode } from "@/lib/scoring";
 
 function firstParam(value: string | string[] | undefined): string {
   if (typeof value === "string") return value;
@@ -14,10 +15,16 @@ export default async function HomePage({
   const resolved = await searchParams;
   const initialLeft = firstParam(resolved.left);
   const initialRight = firstParam(resolved.right);
+  const parsedMode = parseBattleMode(firstParam(resolved.mode));
+  const initialMode = parsedMode.ok ? parsedMode.mode : "standard";
 
   return (
     <main>
-      <BattleForm initialLeft={initialLeft} initialRight={initialRight} />
+      <BattleForm
+        initialLeft={initialLeft}
+        initialRight={initialRight}
+        initialMode={initialMode}
+      />
     </main>
   );
 }

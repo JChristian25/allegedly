@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
-import { JetBrains_Mono, Press_Start_2P, Space_Grotesk } from "next/font/google";
+import { Archivo, JetBrains_Mono, Press_Start_2P } from "next/font/google";
 import { cn } from "@/lib/utils";
 import "./globals.css";
 
-const fontSans = Space_Grotesk({
+const fontSans = Archivo({
   subsets: ["latin"],
   variable: "--font-sans",
 });
@@ -19,10 +19,39 @@ const fontArcade = Press_Start_2P({
   variable: "--font-arcade",
 });
 
+function resolveMetadataBase(): URL {
+  const raw =
+    process.env.NEXT_PUBLIC_APP_URL ||
+    (process.env.VERCEL_PROJECT_PRODUCTION_URL
+      ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+      : process.env.VERCEL_URL
+        ? `https://${process.env.VERCEL_URL}`
+        : "http://localhost:3000");
+
+  try {
+    return new URL(raw);
+  } catch {
+    return new URL("http://localhost:3000");
+  }
+}
+
 export const metadata: Metadata = {
+  metadataBase: resolveMetadataBase(),
   title: "Allegedly — Drop two handles. Show the receipts.",
   description:
-    "Turn two public GitHub profiles into a three-round arcade stat battle over Activity, Collaboration, and Project Reach.",
+    "Turn two public GitHub profiles into a 5-round arcade stat battle over Contributions, Streaks, Collaboration, Reach, and Account Age.",
+  openGraph: {
+    title: "Allegedly — Drop two handles. Show the receipts.",
+    description:
+      "Turn two public GitHub profiles into a 5-round arcade stat battle.",
+    type: "website",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "Allegedly — Drop two handles. Show the receipts.",
+    description:
+      "Turn two public GitHub profiles into a 5-round arcade stat battle.",
+  },
 };
 
 export default function RootLayout({
@@ -41,8 +70,7 @@ export default function RootLayout({
       )}
     >
       <body className="relative min-h-svh bg-background text-foreground selection:bg-lime-400/25 selection:text-lime-200">
-        <div className="crt-scanlines" aria-hidden="true" />
-        <div className="relative z-10">{children}</div>
+        {children}
       </body>
     </html>
   );

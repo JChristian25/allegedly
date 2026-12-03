@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Activity,
@@ -18,7 +18,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { playClashSfx, playSlashSfx, playSmackSfx } from "@/lib/arcade-sfx";
-import { formatTenths } from "@/lib/scoring";
+import { BATTLE_MODE_CONFIGS, formatTenths } from "@/lib/scoring";
 import type {
   BattleSuccessResponse,
   RoundKey,
@@ -28,7 +28,6 @@ import type {
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
 
 interface BattleShowdownProps {
@@ -50,51 +49,83 @@ interface CombatMoveConfig {
   icon: ReactNode;
 }
 
+const UNSLOP_EASE = [0.22, 1, 0.36, 1] as const;
+
 const ROUND_MOVES: Record<RoundKey, CombatMoveConfig> = {
   contributions: {
     code: "R1",
-    normalWord: "HACK!",
-    heavyWord: "OVERLOAD HACK!",
+    normalWord: "HACK",
+    heavyWord: "OVERLOAD",
     sfx: "slash",
     variant: "hack",
     subtitle: "1-year contribution activity",
-    icon: <Activity className="size-4 text-lime-400" aria-hidden="true" />,
+    icon: (
+      <Activity
+        className="size-4 text-muted-foreground"
+        strokeWidth={1.5}
+        aria-hidden="true"
+      />
+    ),
   },
   consistency: {
     code: "R2",
-    normalWord: "SLASH!",
-    heavyWord: "BLAZE SLASH!",
+    normalWord: "SLASH",
+    heavyWord: "BLAZE",
     sfx: "slash",
     variant: "slash",
     subtitle: "Longest streak & active days",
-    icon: <Flame className="size-4 text-amber-300" aria-hidden="true" />,
+    icon: (
+      <Flame
+        className="size-4 text-muted-foreground"
+        strokeWidth={1.5}
+        aria-hidden="true"
+      />
+    ),
   },
   collaboration: {
     code: "R3",
-    normalWord: "SMACK!",
-    heavyWord: "MERGE SMACK!",
+    normalWord: "SMACK",
+    heavyWord: "MERGE",
     sfx: "smack",
     variant: "smack",
     subtitle: "All-time PRs, issues & 90d reviews",
-    icon: <GitPullRequest className="size-4 text-violet-400" aria-hidden="true" />,
+    icon: (
+      <GitPullRequest
+        className="size-4 text-muted-foreground"
+        strokeWidth={1.5}
+        aria-hidden="true"
+      />
+    ),
   },
   reach: {
     code: "R4",
-    normalWord: "STAR CRIT!",
-    heavyWord: "HYPER CRIT!",
+    normalWord: "STAR CRIT",
+    heavyWord: "HYPER CRIT",
     sfx: "slash",
     variant: "crit",
     subtitle: "Owned stars, repos & followers",
-    icon: <Star className="size-4 text-amber-300" aria-hidden="true" />,
+    icon: (
+      <Star
+        className="size-4 text-muted-foreground"
+        strokeWidth={1.5}
+        aria-hidden="true"
+      />
+    ),
   },
   tenure: {
     code: "R5",
-    normalWord: "OG SMACK!",
-    heavyWord: "VETERAN K.O.!",
+    normalWord: "OG SMACK",
+    heavyWord: "VETERAN K.O.",
     sfx: "smack",
     variant: "ko",
-    subtitle: "GitHub account age & OG tenure",
-    icon: <Clock className="size-4 text-emerald-300" aria-hidden="true" />,
+    subtitle: "GitHub account age & tenure",
+    icon: (
+      <Clock
+        className="size-4 text-muted-foreground"
+        strokeWidth={1.5}
+        aria-hidden="true"
+      />
+    ),
   },
 };
 
@@ -133,7 +164,7 @@ function getRoundHeroStats(
       };
     case "reach":
       return {
-        primary: `${m.stars.toLocaleString("en-US")} ★`,
+        primary: `${m.stars.toLocaleString("en-US")} stars`,
         caption: "stars earned",
         sub: `${m.publicRepos} repos · ${m.followers.toLocaleString("en-US")} followers`,
       };
@@ -141,7 +172,7 @@ function getRoundHeroStats(
       return {
         primary: t?.accountAge.label ?? `${Math.floor(m.accountAgeDays / 365)}y`,
         caption: `Joined ${t?.accountAge.joinedYear ?? ""}`.trim(),
-        sub: `${m.accountAgeDays.toLocaleString("en-US")} days OG`,
+        sub: `${m.accountAgeDays.toLocaleString("en-US")} days on GitHub`,
       };
   }
 }
@@ -170,6 +201,21 @@ function computeHealthBars(rounds: RoundResult[], resolvedCount: number) {
   return { leftHp, rightHp };
 }
 
+function computeComboStreak(rounds: RoundResult[], roundIndex: number): number {
+  const current = rounds[roundIndex - 1];
+  if (!current || current.winner === "draw") return 0;
+
+  let streak = 0;
+  for (let i = roundIndex - 1; i >= 0; i -= 1) {
+    if (rounds[i]?.winner === current.winner) {
+      streak += 1;
+    } else {
+      break;
+    }
+  }
+  return streak;
+}
+
 export function BattleShowdown({
   data,
   sfxEnabled,
@@ -178,10 +224,19 @@ export function BattleShowdown({
 }: BattleShowdownProps) {
   const { left, right } = data.fighters;
   const totalSteps = data.rounds.length;
+  const modeInfo = BATTLE_MODE_CONFIGS[data.mode];
 
   const [step, setStep] = useState(0);
   const [autoPlay, setAutoPlay] = useState(true);
   const [impactedRounds, setImpactedRounds] = useState(0);
+
+  const jumpToStep = useCallback((targetStep: number, pauseAutoPlay: boolean) => {
+    if (pauseAutoPlay) {
+      setAutoPlay(false);
+    }
+    setImpactedRounds(Math.max(0, targetStep - 1));
+    setStep(targetStep);
+  }, []);
 
   useEffect(() => {
     if (!autoPlay) return;
@@ -198,6 +253,46 @@ export function BattleShowdown({
     return () => clearTimeout(timer);
   }, [autoPlay, step, totalSteps, onComplete]);
 
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT")
+      ) {
+        return;
+      }
+
+      if (event.code === "Space") {
+        event.preventDefault();
+        setAutoPlay((prev) => !prev);
+      } else if (event.key === "ArrowLeft") {
+        event.preventDefault();
+        jumpToStep(Math.max(0, step - 1), true);
+      } else if (event.key === "ArrowRight") {
+        event.preventDefault();
+        if (step < totalSteps) {
+          jumpToStep(step + 1, false);
+        } else {
+          onComplete(true);
+        }
+      } else if (event.key.toLowerCase() === "m") {
+        event.preventDefault();
+        onToggleSfx();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        onComplete(false);
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [step, totalSteps, jumpToStep, onComplete, onToggleSfx]);
+
   const resolvedRounds = step === 0 ? 0 : Math.max(impactedRounds, step - 1);
   const { leftHp, rightHp } = computeHealthBars(data.rounds, resolvedRounds);
 
@@ -210,44 +305,69 @@ export function BattleShowdown({
 
   const activeRound: RoundResult | null =
     step >= 1 && step <= totalSteps ? data.rounds[step - 1] : null;
+  const comboCount = step >= 1 ? computeComboStreak(data.rounds, step) : 0;
 
-  function jumpToStep(targetStep: number, pauseAutoPlay: boolean) {
-    if (pauseAutoPlay) {
-      setAutoPlay(false);
-    }
-    setImpactedRounds(Math.max(0, targetStep - 1));
-    setStep(targetStep);
-  }
+  const isFlawless =
+    data.winner !== "draw" && data.rounds.every((r) => r.winner === data.winner);
+  const isKO = data.winner !== "draw" && data.verdict.margin >= 300;
+  const finisherTag: "flawless" | "ko" | null =
+    step === totalSteps &&
+    activeRound !== null &&
+    activeRound.winner === data.winner
+      ? isFlawless
+        ? "flawless"
+        : isKO
+          ? "ko"
+          : null
+      : null;
 
   return (
-    <div className="mx-auto flex min-h-[85svh] w-full max-w-4xl flex-col justify-center space-y-4 px-4 py-6 sm:px-6">
-      {/* Top Arcade Toolbar */}
+    <div className="mx-auto flex min-h-[85svh] w-full max-w-4xl flex-col justify-center space-y-6 px-4 py-6 sm:px-6">
+      {/* Top Broadcast Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Swords className="size-4 text-lime-400" aria-hidden="true" />
-          <span className="font-arcade text-[11px] tracking-wider text-foreground sm:text-xs">
-            ALLEGEDLY // COMBAT RING
+        <div className="flex flex-wrap items-center gap-2">
+          <Swords
+            className="size-4 text-muted-foreground"
+            strokeWidth={1.5}
+            aria-hidden="true"
+          />
+          <span className="font-arcade text-xs text-foreground">
+            ALLEGEDLY
           </span>
+          <span className="hidden text-xs text-muted-foreground sm:inline">
+            Combat ring
+          </span>
+          <Badge variant="outline" className="font-mono text-xs font-medium text-muted-foreground">
+            {modeInfo.label}
+          </Badge>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={onToggleSfx}
             aria-label={sfxEnabled ? "Mute arcade sound effects" : "Enable arcade sound effects"}
-            className="cursor-pointer font-mono text-xs"
+            className="cursor-pointer rounded-lg font-mono text-xs font-normal whitespace-nowrap transition-colors duration-150 active:scale-[0.98]"
           >
             {sfxEnabled ? (
               <>
-                <Volume2 className="size-3.5 text-lime-400" aria-hidden="true" />
-                SFX On
+                <Volume2
+                  className="size-4 text-muted-foreground"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                SFX on
               </>
             ) : (
               <>
-                <VolumeX className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                SFX Off
+                <VolumeX
+                  className="size-4 text-muted-foreground"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                SFX off
               </>
             )}
           </Button>
@@ -256,54 +376,58 @@ export function BattleShowdown({
             variant="outline"
             size="sm"
             onClick={() => onComplete(false)}
-            className="cursor-pointer border-amber-300/40 font-mono text-xs text-amber-200 hover:border-amber-300/70 hover:bg-amber-300/10"
+            className="cursor-pointer rounded-lg font-mono text-xs font-normal whitespace-nowrap transition-colors duration-150 active:scale-[0.98]"
           >
-            <FastForward className="size-3.5" aria-hidden="true" />
-            Skip to full board
+            <FastForward
+              className="size-4 text-muted-foreground"
+              strokeWidth={1.5}
+              aria-hidden="true"
+            />
+            <span className="sm:hidden">Skip</span>
+            <span className="hidden sm:inline">Skip to board</span>
           </Button>
         </div>
       </div>
 
-      {/* Classic Arcade Health-Bar HUD */}
-      <div className="rounded-xl border border-border/90 bg-card/95 p-3 shadow-[0_12px_40px_-14px_rgba(0,0,0,0.85)] sm:p-4">
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-2 sm:gap-4">
+      {/* Broadcast Health-Bar HUD */}
+      <div className="rounded-2xl border border-border bg-card p-4 sm:p-5">
+        <div className="grid grid-cols-2 items-center gap-3 md:grid-cols-[1fr_auto_1fr] md:gap-4">
           {/* P1 Health + Score */}
-          <div className="min-w-0 space-y-1.5">
+          <div className="order-1 min-w-0 space-y-2">
             <div className="flex items-baseline justify-between gap-2">
-              <span className="truncate font-mono text-xs font-bold text-lime-300">
+              <span className="truncate font-mono text-xs font-medium text-lime-300">
                 @{left.login}
               </span>
-              <span className="font-mono text-sm font-bold text-lime-400 tabular-nums sm:text-base">
+              <span className="shrink-0 font-mono text-sm font-semibold text-lime-400 tabular-nums sm:text-base">
                 {formatTenths(runningLeftTenths)}
-                <span className="text-[10px] font-normal text-muted-foreground"> pts</span>
+                <span className="text-xs font-normal text-muted-foreground"> pts</span>
               </span>
             </div>
             <div
-              className="relative h-4 w-full overflow-hidden rounded-sm border border-lime-400/40 bg-zinc-950"
+              className="relative h-3 w-full overflow-hidden rounded border border-border bg-[#07080d]"
               aria-label={`${left.login} health ${leftHp}%`}
             >
               {/* Delayed crimson damage trail */}
               <div
-                style={{ width: `${leftHp}%` }}
-                className="absolute inset-y-0 right-0 bg-rose-500/80 transition-all duration-700 ease-out"
+                style={{ transform: `scaleX(${leftHp / 100})` }}
+                className="absolute inset-0 origin-right bg-[#e5484d]/75 transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
               />
-              {/* Main neon HP bar */}
+              {/* Solid P1 lime HP bar */}
               <div
-                style={{ width: `${leftHp}%` }}
-                className="absolute inset-y-0 right-0 bg-gradient-to-l from-lime-400 to-emerald-400 shadow-[0_0_12px_rgba(163,230,53,0.75)] transition-all duration-200 ease-out"
+                style={{ transform: `scaleX(${leftHp / 100})` }}
+                className="absolute inset-0 origin-right bg-lime-400 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
               />
-              <div className="meter-ticks pointer-events-none absolute inset-0" />
             </div>
-            <div className="flex justify-between font-mono text-[10px] text-muted-foreground">
-              <span>P1 // LIME</span>
+            <div className="flex justify-between font-mono text-xs text-muted-foreground tabular-nums">
+              <span>P1 · Lime</span>
               <span>HP {leftHp}%</span>
             </div>
           </div>
 
           {/* Center Round Pips */}
-          <div className="flex flex-col items-center gap-1.5">
-            <span className="font-arcade text-[9px] tracking-widest text-amber-300">
-              {step === 0 ? "READY" : `R${step}/0${totalSteps}`}
+          <div className="order-3 col-span-2 flex flex-wrap items-center justify-center gap-2 border-t border-border pt-3 md:order-2 md:col-span-1 md:flex-col md:border-t-0 md:pt-0">
+            <span className="font-mono text-xs font-medium text-foreground">
+              {step === 0 ? "Ready" : `R${step}/0${totalSteps}`}
             </span>
             <div className="flex items-center gap-1" role="tablist" aria-label="Showdown rounds">
               {data.rounds.map((round, idx) => {
@@ -319,13 +443,13 @@ export function BattleShowdown({
                     aria-label={`Jump to Round ${roundStep}: ${round.label}`}
                     onClick={() => jumpToStep(roundStep, true)}
                     className={cn(
-                      "cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10px] transition-all",
+                      "cursor-pointer rounded-md px-2 py-1 font-mono text-xs font-medium transition-colors duration-150",
                       isCurrent &&
-                        "bg-lime-400 font-bold text-zinc-950 shadow-[0_0_12px_rgba(163,230,53,0.65)]",
+                        "bg-[#eef0f5] font-semibold text-[#0b0d14]",
                       isDone && "bg-secondary text-foreground",
                       !isCurrent &&
                         !isDone &&
-                        "bg-background/70 text-muted-foreground hover:text-foreground",
+                        "bg-[#07080d] text-muted-foreground hover:text-foreground",
                     )}
                   >
                     R{roundStep}
@@ -336,35 +460,34 @@ export function BattleShowdown({
           </div>
 
           {/* P2 Health + Score */}
-          <div className="min-w-0 space-y-1.5">
+          <div className="order-2 min-w-0 space-y-2 md:order-3">
             <div className="flex items-baseline justify-between gap-2">
-              <span className="font-mono text-sm font-bold text-violet-400 tabular-nums sm:text-base">
+              <span className="shrink-0 font-mono text-sm font-semibold text-orange-400 tabular-nums sm:text-base">
                 {formatTenths(runningRightTenths)}
-                <span className="text-[10px] font-normal text-muted-foreground"> pts</span>
+                <span className="text-xs font-normal text-muted-foreground"> pts</span>
               </span>
-              <span className="truncate font-mono text-xs font-bold text-violet-300">
+              <span className="truncate font-mono text-xs font-medium text-orange-300">
                 @{right.login}
               </span>
             </div>
             <div
-              className="relative h-4 w-full overflow-hidden rounded-sm border border-violet-400/40 bg-zinc-950"
+              className="relative h-3 w-full overflow-hidden rounded border border-border bg-[#07080d]"
               aria-label={`${right.login} health ${rightHp}%`}
             >
               {/* Delayed crimson damage trail */}
               <div
-                style={{ width: `${rightHp}%` }}
-                className="absolute inset-y-0 left-0 bg-rose-500/80 transition-all duration-700 ease-out"
+                style={{ transform: `scaleX(${rightHp / 100})` }}
+                className="absolute inset-0 origin-left bg-[#e5484d]/75 transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)]"
               />
-              {/* Main neon HP bar */}
+              {/* Solid P2 orange HP bar */}
               <div
-                style={{ width: `${rightHp}%` }}
-                className="absolute inset-y-0 left-0 bg-gradient-to-r from-violet-400 to-fuchsia-400 shadow-[0_0_12px_rgba(167,139,250,0.75)] transition-all duration-200 ease-out"
+                style={{ transform: `scaleX(${rightHp / 100})` }}
+                className="absolute inset-0 origin-left bg-orange-400 transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
               />
-              <div className="meter-ticks pointer-events-none absolute inset-0" />
             </div>
-            <div className="flex justify-between font-mono text-[10px] text-muted-foreground">
+            <div className="flex justify-between font-mono text-xs text-muted-foreground tabular-nums">
               <span>HP {rightHp}%</span>
-              <span>P2 // VIOLET</span>
+              <span>P2 · Orange</span>
             </div>
           </div>
         </div>
@@ -373,87 +496,83 @@ export function BattleShowdown({
       {/* Main 2D Combat Stage */}
       <AnimatePresence mode="wait">
         {step === 0 || !activeRound ? (
-          <motion.div
+          <motion.section
             key="intro"
-            initial={{ opacity: 0, scale: 0.96 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.96 }}
-            transition={{ duration: 0.28 }}
+            aria-label="Fighters introduction"
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.32, ease: UNSLOP_EASE }}
+            className="space-y-6 py-4"
           >
-            <Card className="cyber-corners relative overflow-hidden border border-border bg-card/95 shadow-[0_24px_70px_-20px_rgba(0,0,0,0.9)]">
-              <div
-                className="arena-floor-grid pointer-events-none absolute inset-x-0 bottom-0 h-28"
-                aria-hidden="true"
-              />
-              <div className="relative z-10 space-y-6 px-4 py-8 sm:px-6 sm:py-10">
-                <p className="font-arcade neon-title-pulse text-center text-xs tracking-widest uppercase sm:text-sm">
-                  Challengers Enter The Ring
+            <h1 className="text-center text-lg font-medium text-foreground sm:text-xl">
+              Challengers enter the ring
+            </h1>
+
+            <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 sm:gap-6">
+              <motion.div
+                initial={{ opacity: 0, x: -12 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ duration: 0.36, ease: UNSLOP_EASE }}
+                className="flex flex-col items-center gap-2 rounded-2xl border border-border bg-card p-5 text-center"
+              >
+                <Avatar className="size-16 ring-2 ring-lime-400 sm:size-20">
+                  <AvatarImage src={left.avatarUrl} alt={`${left.login} avatar`} />
+                  <AvatarFallback className="font-mono text-sm">
+                    {initialsForFighter(left)}
+                  </AvatarFallback>
+                </Avatar>
+                <span className="font-mono text-xs font-medium text-lime-300">
+                  P1 · Lime
+                </span>
+                <p className="max-w-full truncate text-sm font-semibold text-foreground sm:text-base">
+                  {left.name || `@${left.login}`}
                 </p>
-
-                <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 sm:gap-6">
-                  <motion.div
-                    initial={{ opacity: 0, x: -36 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ type: "spring", stiffness: 260, damping: 20 }}
-                    className="arcade-card-lime flex flex-col items-center gap-2 rounded-xl border border-lime-400/45 bg-lime-400/[0.08] p-4 text-center backdrop-blur-sm"
-                  >
-                    <Avatar className="size-16 ring-2 ring-lime-400 shadow-[0_0_24px_rgba(163,230,53,0.6)] sm:size-20">
-                      <AvatarImage src={left.avatarUrl} alt={`${left.login} avatar`} />
-                      <AvatarFallback className="font-mono text-sm">
-                        {initialsForFighter(left)}
-                      </AvatarFallback>
-                    </Avatar>
-                    <span className="font-mono text-[10px] font-bold text-lime-300 uppercase">
-                      P1 // Lime
-                    </span>
-                    <p className="max-w-full truncate text-sm font-bold text-foreground sm:text-base">
-                      {left.name || `@${left.login}`}
-                    </p>
-                    <p className="max-w-full truncate font-mono text-xs text-lime-300">
-                      @{left.login}
-                    </p>
-                  </motion.div>
-
-                  <div className="vs-badge-pulse font-arcade flex size-12 items-center justify-center rounded-full border-2 border-background text-xs font-bold text-zinc-950 sm:size-14 sm:text-sm">
-                    VS
-                  </div>
-
-                  <motion.div
-                    initial={{ opacity: 0, x: 36 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    transition={{ type: "spring", stiffness: 260, damping: 20 }}
-                    className="arcade-card-violet flex flex-col items-center gap-2 rounded-xl border border-violet-400/45 bg-violet-400/[0.08] p-4 text-center backdrop-blur-sm"
-                  >
-                    <Avatar className="size-16 ring-2 ring-violet-400 shadow-[0_0_24px_rgba(167,139,250,0.6)] sm:size-20">
-                      <AvatarImage src={right.avatarUrl} alt={`${right.login} avatar`} />
-                      <AvatarFallback className="font-mono text-sm">
-                        {initialsForFighter(right)}
-                      </AvatarFallback>
-                    </Avatar>
-                    <span className="font-mono text-[10px] font-bold text-violet-300 uppercase">
-                      P2 // Violet
-                    </span>
-                    <p className="max-w-full truncate text-sm font-bold text-foreground sm:text-base">
-                      {right.name || `@${right.login}`}
-                    </p>
-                    <p className="max-w-full truncate font-mono text-xs text-violet-300">
-                      @{right.login}
-                    </p>
-                  </motion.div>
-                </div>
-
-                <p className="font-arcade loading-shift text-center text-[11px] tracking-widest uppercase">
-                  Ready... Fight!
+                <p className="max-w-full truncate font-mono text-xs text-muted-foreground">
+                  @{left.login}
                 </p>
+              </motion.div>
+
+              <div className="flex size-11 items-center justify-center rounded-full border border-border bg-[#07080d] font-mono text-xs font-semibold text-foreground sm:size-12">
+                VS
               </div>
-            </Card>
-          </motion.div>
+
+              <motion.div
+                initial={{ opacity: 0, x: 12 }}
+                animate={{ opacity: 1, x: 0 }}
+                transition={{ duration: 0.36, ease: UNSLOP_EASE }}
+                className="flex flex-col items-center gap-2 rounded-2xl border border-border bg-card p-5 text-center"
+              >
+                <Avatar className="size-16 ring-2 ring-orange-400 sm:size-20">
+                  <AvatarImage src={right.avatarUrl} alt={`${right.login} avatar`} />
+                  <AvatarFallback className="font-mono text-sm">
+                    {initialsForFighter(right)}
+                  </AvatarFallback>
+                </Avatar>
+                <span className="font-mono text-xs font-medium text-orange-300">
+                  P2 · Orange
+                </span>
+                <p className="max-w-full truncate text-sm font-semibold text-foreground sm:text-base">
+                  {right.name || `@${right.login}`}
+                </p>
+                <p className="max-w-full truncate font-mono text-xs text-muted-foreground">
+                  @{right.login}
+                </p>
+              </motion.div>
+            </div>
+
+            <p className="text-center font-mono text-xs text-muted-foreground">
+              Ready to fight
+            </p>
+          </motion.section>
         ) : (
           <CombatRoundStage
             key={activeRound.key}
             round={activeRound}
             roundIndex={step}
             totalRounds={totalSteps}
+            comboCount={comboCount}
+            finisherTag={finisherTag}
             left={left}
             right={right}
             sfxEnabled={sfxEnabled}
@@ -463,54 +582,80 @@ export function BattleShowdown({
       </AnimatePresence>
 
       {/* Combat Controls Footer */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          disabled={step === 0}
-          onClick={() => jumpToStep(Math.max(0, step - 1), true)}
-          className="cursor-pointer font-mono text-xs"
-        >
-          <ChevronLeft className="size-4" aria-hidden="true" />
-          Prev
-        </Button>
+      <div className="space-y-3 border-t border-border pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={step === 0}
+            onClick={() => jumpToStep(Math.max(0, step - 1), true)}
+            className="cursor-pointer rounded-lg font-mono text-xs font-medium transition-colors duration-150 active:scale-[0.98]"
+          >
+            <ChevronLeft className="size-4" strokeWidth={1.5} aria-hidden="true" />
+            Prev
+          </Button>
 
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          onClick={() => setAutoPlay((prev) => !prev)}
-          className="cursor-pointer font-mono text-xs"
-        >
-          {autoPlay ? (
-            <>
-              <Pause className="size-3.5" aria-hidden="true" />
-              Pause auto-play
-            </>
-          ) : (
-            <>
-              <Play className="size-3.5" aria-hidden="true" />
-              Resume auto-play
-            </>
-          )}
-        </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => setAutoPlay((prev) => !prev)}
+            className="cursor-pointer rounded-lg font-mono text-xs font-medium transition-colors duration-150 active:scale-[0.98]"
+          >
+            {autoPlay ? (
+              <>
+                <Pause className="size-4" strokeWidth={1.5} aria-hidden="true" />
+                Pause auto-play
+              </>
+            ) : (
+              <>
+                <Play className="size-4" strokeWidth={1.5} aria-hidden="true" />
+                Resume auto-play
+              </>
+            )}
+          </Button>
 
-        <Button
-          type="button"
-          size="sm"
-          onClick={() => {
-            if (step < totalSteps) {
-              jumpToStep(step + 1, false);
-            } else {
-              onComplete(true);
-            }
-          }}
-          className="cursor-pointer bg-lime-400 font-mono text-xs font-bold text-zinc-950 shadow-[0_0_18px_-4px_rgba(163,230,53,0.65)] hover:bg-lime-300"
-        >
-          {step === totalSteps ? "Final Verdict" : "Next round"}
-          <ChevronRight className="size-4" aria-hidden="true" />
-        </Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => {
+              if (step < totalSteps) {
+                jumpToStep(step + 1, false);
+              } else {
+                onComplete(true);
+              }
+            }}
+            className="cursor-pointer rounded-lg bg-[#eef0f5] font-mono text-xs font-medium text-[#0b0d14] shadow-[inset_0_1px_0_rgba(255,255,255,0.4)] transition-[background-color,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:bg-white active:scale-[0.98]"
+          >
+            {step === totalSteps ? "Final verdict" : "Next round"}
+            <ChevronRight className="size-4" strokeWidth={1.5} aria-hidden="true" />
+          </Button>
+        </div>
+
+        <p className="text-center font-mono text-xs text-muted-foreground">
+          Shortcuts:{" "}
+          <kbd className="rounded border border-border bg-secondary px-2 py-1 text-foreground">
+            Space
+          </kbd>{" "}
+          Pause ·{" "}
+          <kbd className="rounded border border-border bg-secondary px-2 py-1 text-foreground">
+            ←
+          </kbd>
+          /
+          <kbd className="rounded border border-border bg-secondary px-2 py-1 text-foreground">
+            →
+          </kbd>{" "}
+          Step ·{" "}
+          <kbd className="rounded border border-border bg-secondary px-2 py-1 text-foreground">
+            M
+          </kbd>{" "}
+          SFX ·{" "}
+          <kbd className="rounded border border-border bg-secondary px-2 py-1 text-foreground">
+            Esc
+          </kbd>{" "}
+          Skip
+        </p>
       </div>
     </div>
   );
@@ -520,6 +665,8 @@ function CombatRoundStage({
   round,
   roundIndex,
   totalRounds,
+  comboCount,
+  finisherTag,
   left,
   right,
   sfxEnabled,
@@ -528,6 +675,8 @@ function CombatRoundStage({
   round: RoundResult;
   roundIndex: number;
   totalRounds: number;
+  comboCount: number;
+  finisherTag: "flawless" | "ko" | null;
   left: ScoredFighter;
   right: ScoredFighter;
   sfxEnabled: boolean;
@@ -565,10 +714,14 @@ function CombatRoundStage({
   const isHeavy = round.maxPoints > 0 && round.margin >= round.maxPoints * 0.45;
   const calloutWord =
     round.winner === "draw"
-      ? "CLASH!"
-      : isHeavy
-        ? move.heavyWord
-        : move.normalWord;
+      ? "CLASH"
+      : finisherTag === "flawless"
+        ? "FLAWLESS"
+        : finisherTag === "ko"
+          ? "K.O."
+          : isHeavy
+            ? move.heavyWord
+            : move.normalWord;
   const damage = computeRoundDamage(round);
 
   const isImpacting = phase === "impact";
@@ -587,277 +740,272 @@ function CombatRoundStage({
       leftShare = rawShare;
     }
   }
-  const rightShare = 100 - leftShare;
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 14 }}
+    <motion.section
+      aria-label={`Round ${roundIndex}: ${round.label}`}
+      initial={{ opacity: 0, y: 10 }}
       animate={
         isImpacting
           ? {
               opacity: 1,
-              y: [0, 4, -4, 2, 0],
-              x: [0, -7, 7, -4, 3, 0],
+              y: [0, 3, -3, 2, 0],
+              x: [0, -6, 6, -3, 2, 0],
             }
           : { opacity: 1, y: 0, x: 0 }
       }
-      exit={{ opacity: 0, y: -12 }}
-      transition={{ duration: isImpacting ? 0.34 : 0.25 }}
+      exit={{ opacity: 0, y: -8 }}
+      transition={{ duration: isImpacting ? 0.32 : 0.25, ease: UNSLOP_EASE }}
+      className="space-y-5"
     >
-      <Card
-        className={cn(
-          "cyber-corners relative overflow-hidden border bg-card/95 shadow-[0_24px_70px_-20px_rgba(0,0,0,0.9)]",
-          hasImpacted && leftAttacked && "arcade-card-lime border-lime-400/55",
-          hasImpacted && rightAttacked && "arcade-card-violet border-violet-400/55",
-          (!hasImpacted || isDraw) && "border-border",
-        )}
-      >
-        <div
-          className="arena-floor-grid pointer-events-none absolute inset-x-0 bottom-0 h-32"
-          aria-hidden="true"
-        />
+      {/* Top Round Banner */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-md border border-border bg-secondary px-2 py-1 font-mono text-xs font-medium text-foreground">
+            Round {roundIndex} of {totalRounds}
+          </span>
+          {move.icon}
+          <h2 className="text-lg font-medium text-foreground sm:text-xl">
+            {round.label}
+          </h2>
+        </div>
+        <span className="font-mono text-xs text-muted-foreground">
+          {move.subtitle}
+        </span>
+      </div>
 
-        {/* Top Round Banner */}
-        <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-background/50 px-4 py-3 sm:px-5">
-          <div className="flex items-center gap-2.5">
-            <span className="font-arcade rounded border border-lime-400/40 bg-lime-400/10 px-2 py-1 text-[10px] text-lime-300">
-              ROUND 0{roundIndex} / 0{totalRounds}
-            </span>
-            {move.icon}
-            <h2 className="text-base font-bold tracking-wide text-foreground sm:text-lg">
-              {round.label}
-            </h2>
+      {/* Combat Ring Fighter Duel (unclipped floating popups) */}
+      <div className="relative grid grid-cols-2 items-stretch gap-3 pt-4 sm:gap-5">
+        {/* LEFT FIGHTER */}
+        <motion.div
+          animate={
+            isImpacting && leftAttacked
+              ? { x: [0, 28, 0], scale: [1, 1.05, 1], rotate: [0, 2, 0] }
+              : isImpacting && rightAttacked
+                ? { x: [0, -14, 4, 0], rotate: [0, -4, 1, 0] }
+                : isImpacting && isDraw
+                  ? { x: [0, 14, 0] }
+                  : { x: 0, scale: 1, rotate: 0 }
+          }
+          transition={{ duration: 0.34, ease: UNSLOP_EASE }}
+          className={cn(
+            "relative flex flex-col justify-between gap-3 overflow-visible rounded-2xl border p-4 sm:p-5",
+            hasImpacted && leftAttacked
+              ? "border-lime-400/50 bg-[#161a26] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+              : "border-border bg-card",
+          )}
+        >
+          {/* Defender Hit-Flash when Left takes a hit */}
+          {isImpacting && rightAttacked && (
+            <div
+              className="hit-flash-overlay pointer-events-none absolute inset-0 rounded-2xl bg-[#e5484d]/30 ring-2 ring-rose-300"
+              aria-hidden="true"
+            />
+          )}
+
+          {/* Floating Combat Popups */}
+          {hasImpacted && leftAttacked && (
+            <motion.span
+              initial={{ opacity: 0, y: 8, scale: 0.9 }}
+              animate={{ opacity: [0, 1, 1], y: [8, -12, -16], scale: [0.9, 1.04, 1] }}
+              transition={{ duration: 0.45, ease: UNSLOP_EASE }}
+              className="pointer-events-none absolute -top-3 right-2 z-20 rounded-md bg-lime-400 px-2 py-1 font-mono text-xs font-semibold whitespace-nowrap text-[#0b0d14] sm:right-3"
+            >
+              +{formatTenths(round.leftPoints)} pts
+            </motion.span>
+          )}
+          {hasImpacted && leftAttacked && comboCount >= 2 && (
+            <motion.span
+              initial={{ opacity: 0, scale: 0.85, rotate: -6 }}
+              animate={{ opacity: 1, scale: 1, rotate: -4 }}
+              transition={{ duration: 0.25, ease: UNSLOP_EASE }}
+              className="pointer-events-none absolute -top-3 left-2 z-20 rounded-md border border-amber-300 bg-amber-400 px-2 py-1 font-mono text-xs font-semibold whitespace-nowrap text-[#0b0d14] sm:left-3"
+            >
+              {comboCount}x combo
+            </motion.span>
+          )}
+          {hasImpacted && rightAttacked && (
+            <motion.span
+              initial={{ opacity: 0, y: 8, scale: 0.9 }}
+              animate={{ opacity: [0, 1, 1], y: [8, -12, -16], scale: [0.9, 1.02, 1] }}
+              transition={{ duration: 0.45, ease: UNSLOP_EASE }}
+              className="pointer-events-none absolute -top-3 left-2 z-20 rounded-md bg-[#991b1b] px-2 py-1 font-mono text-xs font-semibold whitespace-nowrap text-[#eef0f5] sm:left-3"
+            >
+              -{damage} HP
+            </motion.span>
+          )}
+
+          <div className="flex items-center gap-3">
+            <Avatar className="size-10 shrink-0 ring-2 ring-lime-400/80 sm:size-12">
+              <AvatarImage src={left.avatarUrl} alt={`${left.login} avatar`} />
+              <AvatarFallback className="font-mono text-xs">
+                {initialsForFighter(left)}
+              </AvatarFallback>
+            </Avatar>
+            <div className="min-w-0">
+              <p className="truncate font-mono text-xs font-medium text-lime-300 sm:text-sm">
+                @{left.login}
+              </p>
+              <p className="truncate text-xs text-muted-foreground">
+                {leftHero.caption}
+              </p>
+            </div>
           </div>
-          <span className="font-mono text-xs text-muted-foreground">
-            {move.subtitle}
+
+          <div className="space-y-1">
+            <p className="font-mono text-2xl font-medium tracking-tight text-foreground tabular-nums sm:text-4xl">
+              {leftHero.primary}
+            </p>
+            <p className="font-mono text-xs text-muted-foreground">
+              {leftHero.sub}
+            </p>
+          </div>
+        </motion.div>
+
+        {/* RIGHT FIGHTER */}
+        <motion.div
+          animate={
+            isImpacting && rightAttacked
+              ? { x: [0, -28, 0], scale: [1, 1.05, 1], rotate: [0, -2, 0] }
+              : isImpacting && leftAttacked
+                ? { x: [0, 14, -4, 0], rotate: [0, 4, -1, 0] }
+                : isImpacting && isDraw
+                  ? { x: [0, -14, 0] }
+                  : { x: 0, scale: 1, rotate: 0 }
+          }
+          transition={{ duration: 0.34, ease: UNSLOP_EASE }}
+          className={cn(
+            "relative flex flex-col justify-between gap-3 overflow-visible rounded-2xl border p-4 sm:p-5",
+            hasImpacted && rightAttacked
+              ? "border-orange-400/50 bg-[#161a26] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
+              : "border-border bg-card",
+          )}
+        >
+          {/* Defender Hit-Flash when Right takes a hit */}
+          {isImpacting && leftAttacked && (
+            <div
+              className="hit-flash-overlay pointer-events-none absolute inset-0 rounded-2xl bg-[#e5484d]/30 ring-2 ring-rose-300"
+              aria-hidden="true"
+            />
+          )}
+
+          {/* Floating Combat Popups */}
+          {hasImpacted && rightAttacked && (
+            <motion.span
+              initial={{ opacity: 0, y: 8, scale: 0.9 }}
+              animate={{ opacity: [0, 1, 1], y: [8, -12, -16], scale: [0.9, 1.04, 1] }}
+              transition={{ duration: 0.45, ease: UNSLOP_EASE }}
+              className="pointer-events-none absolute -top-3 left-2 z-20 rounded-md bg-orange-400 px-2 py-1 font-mono text-xs font-semibold whitespace-nowrap text-[#0b0d14] sm:left-3"
+            >
+              +{formatTenths(round.rightPoints)} pts
+            </motion.span>
+          )}
+          {hasImpacted && rightAttacked && comboCount >= 2 && (
+            <motion.span
+              initial={{ opacity: 0, scale: 0.85, rotate: 6 }}
+              animate={{ opacity: 1, scale: 1, rotate: 4 }}
+              transition={{ duration: 0.25, ease: UNSLOP_EASE }}
+              className="pointer-events-none absolute -top-3 right-2 z-20 rounded-md border border-amber-300 bg-amber-400 px-2 py-1 font-mono text-xs font-semibold whitespace-nowrap text-[#0b0d14] sm:right-3"
+            >
+              {comboCount}x combo
+            </motion.span>
+          )}
+          {hasImpacted && leftAttacked && (
+            <motion.span
+              initial={{ opacity: 0, y: 8, scale: 0.9 }}
+              animate={{ opacity: [0, 1, 1], y: [8, -12, -16], scale: [0.9, 1.02, 1] }}
+              transition={{ duration: 0.45, ease: UNSLOP_EASE }}
+              className="pointer-events-none absolute -top-3 right-2 z-20 rounded-md bg-[#991b1b] px-2 py-1 font-mono text-xs font-semibold whitespace-nowrap text-[#eef0f5] sm:right-3"
+            >
+              -{damage} HP
+            </motion.span>
+          )}
+
+          <div className="flex items-center justify-end gap-3 text-right">
+            <div className="min-w-0">
+              <p className="truncate font-mono text-xs font-medium text-orange-300 sm:text-sm">
+                @{right.login}
+              </p>
+              <p className="truncate text-xs text-muted-foreground">
+                {rightHero.caption}
+              </p>
+            </div>
+            <Avatar className="size-10 shrink-0 ring-2 ring-orange-400/80 sm:size-12">
+              <AvatarImage src={right.avatarUrl} alt={`${right.login} avatar`} />
+              <AvatarFallback className="font-mono text-xs">
+                {initialsForFighter(right)}
+              </AvatarFallback>
+            </Avatar>
+          </div>
+
+          <div className="space-y-1 text-right">
+            <p className="font-mono text-2xl font-medium tracking-tight text-foreground tabular-nums sm:text-4xl">
+              {rightHero.primary}
+            </p>
+            <p className="font-mono text-xs text-muted-foreground">
+              {rightHero.sub}
+            </p>
+          </div>
+        </motion.div>
+
+        {/* Animated SVG Slash / Starburst FX + Comic Callout Stamp */}
+        {hasImpacted && (
+          <CombatImpactOverlay
+            winner={round.winner}
+            variant={isDraw ? "clash" : move.variant}
+            callout={calloutWord}
+            isImpacting={isImpacting}
+          />
+        )}
+      </div>
+
+      {/* GPU scaleX Tug-of-War Beam Clash */}
+      <div className="space-y-3">
+        <div className="relative h-4 w-full overflow-hidden rounded-full border border-border bg-orange-400">
+          <motion.div
+            initial={{ scaleX: 0.5 }}
+            animate={{ scaleX: hasImpacted ? leftShare / 100 : 0.5 }}
+            transition={{ duration: 0.42, ease: UNSLOP_EASE }}
+            className="absolute inset-0 origin-left bg-lime-400"
+          />
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="font-mono font-medium text-lime-300 tabular-nums">
+            {hasImpacted ? `${formatTenths(round.leftPoints)} pts` : "Charging"}
+          </span>
+
+          <Badge
+            variant="outline"
+            className={cn(
+              "px-3 py-1 font-mono text-xs font-medium",
+              !hasImpacted && "border-border bg-secondary text-muted-foreground",
+              hasImpacted &&
+                leftAttacked &&
+                "border-lime-400/50 bg-lime-400/15 text-lime-300",
+              hasImpacted &&
+                rightAttacked &&
+                "border-orange-400/50 bg-orange-400/15 text-orange-300",
+              hasImpacted &&
+                isDraw &&
+                "border-amber-300/50 bg-amber-300/15 text-amber-200",
+            )}
+          >
+            {!hasImpacted
+              ? "Clashing"
+              : isDraw
+                ? "Round tied"
+                : leftAttacked
+                  ? `@${left.login} wins ${move.code} (+${formatTenths(round.margin)})`
+                  : `@${right.login} wins ${move.code} (+${formatTenths(round.margin)})`}
+          </Badge>
+
+          <span className="font-mono font-medium text-orange-300 tabular-nums">
+            {hasImpacted ? `${formatTenths(round.rightPoints)} pts` : "Charging"}
           </span>
         </div>
-
-        {/* Combat Ring Fighter Duel */}
-        <div className="relative z-10 space-y-5 px-4 py-6 sm:px-6">
-          <div className="relative grid grid-cols-2 items-stretch gap-3 sm:gap-6">
-            {/* LEFT FIGHTER */}
-            <motion.div
-              animate={
-                isImpacting && leftAttacked
-                  ? { x: [0, 34, 0], scale: [1, 1.07, 1], rotate: [0, 3, 0] }
-                  : isImpacting && rightAttacked
-                    ? { x: [0, -16, 5, 0], rotate: [0, -5, 2, 0] }
-                    : isImpacting && isDraw
-                      ? { x: [0, 18, 0] }
-                      : { x: 0, scale: 1, rotate: 0 }
-              }
-              transition={{ duration: 0.36, ease: "easeOut" }}
-              className={cn(
-                "relative flex flex-col justify-between gap-3 rounded-xl border border-lime-400/35 bg-gradient-to-b from-lime-400/[0.09] to-background/80 p-3.5 sm:p-4",
-                hasImpacted &&
-                  leftAttacked &&
-                  "arcade-shimmer border-lime-400/80 shadow-[0_0_24px_-4px_rgba(163,230,53,0.5)]",
-              )}
-            >
-              {/* Defender Hit-Flash when Left takes a hit */}
-              {isImpacting && rightAttacked && (
-                <div
-                  className="hit-flash-overlay pointer-events-none absolute inset-0 rounded-xl bg-rose-500/40 ring-2 ring-rose-300"
-                  aria-hidden="true"
-                />
-              )}
-
-              {/* Floating Combat Popups */}
-              {hasImpacted && leftAttacked && (
-                <motion.span
-                  initial={{ opacity: 0, y: 10, scale: 0.8 }}
-                  animate={{ opacity: [0, 1, 1], y: [10, -12, -16], scale: [0.8, 1.1, 1] }}
-                  transition={{ duration: 0.55 }}
-                  className="font-arcade pointer-events-none absolute -top-3 right-3 z-20 rounded bg-lime-400 px-2 py-0.5 text-[9px] text-zinc-950 shadow-[0_0_12px_#a3e635]"
-                >
-                  +{formatTenths(round.leftPoints)} PTS!
-                </motion.span>
-              )}
-              {hasImpacted && rightAttacked && (
-                <motion.span
-                  initial={{ opacity: 0, y: 8, scale: 0.85 }}
-                  animate={{ opacity: [0, 1, 1], y: [8, -12, -16], scale: [0.85, 1.05, 1] }}
-                  transition={{ duration: 0.55 }}
-                  className="font-arcade pointer-events-none absolute -top-3 left-3 z-20 rounded bg-rose-500 px-2 py-0.5 text-[9px] text-white shadow-[0_0_12px_#f43f5e]"
-                >
-                  -{damage} HP!
-                </motion.span>
-              )}
-
-              <div className="flex items-center gap-2.5">
-                <Avatar className="size-10 shrink-0 ring-2 ring-lime-400/80 sm:size-12">
-                  <AvatarImage src={left.avatarUrl} alt={`${left.login} avatar`} />
-                  <AvatarFallback className="font-mono text-xs">
-                    {initialsForFighter(left)}
-                  </AvatarFallback>
-                </Avatar>
-                <div className="min-w-0">
-                  <p className="truncate font-mono text-xs font-bold text-lime-300">
-                    @{left.login}
-                  </p>
-                  <p className="truncate text-[11px] text-muted-foreground">
-                    {leftHero.caption}
-                  </p>
-                </div>
-              </div>
-
-              <div className="space-y-1">
-                <p className="font-mono text-2xl font-bold tracking-tight text-foreground tabular-nums sm:text-4xl">
-                  {leftHero.primary}
-                </p>
-                <p className="font-mono text-[11px] text-muted-foreground">
-                  {leftHero.sub}
-                </p>
-              </div>
-            </motion.div>
-
-            {/* RIGHT FIGHTER */}
-            <motion.div
-              animate={
-                isImpacting && rightAttacked
-                  ? { x: [0, -34, 0], scale: [1, 1.07, 1], rotate: [0, -3, 0] }
-                  : isImpacting && leftAttacked
-                    ? { x: [0, 16, -5, 0], rotate: [0, 5, -2, 0] }
-                    : isImpacting && isDraw
-                      ? { x: [0, -18, 0] }
-                      : { x: 0, scale: 1, rotate: 0 }
-              }
-              transition={{ duration: 0.36, ease: "easeOut" }}
-              className={cn(
-                "relative flex flex-col justify-between gap-3 rounded-xl border border-violet-400/35 bg-gradient-to-b from-violet-400/[0.09] to-background/80 p-3.5 sm:p-4",
-                hasImpacted &&
-                  rightAttacked &&
-                  "arcade-shimmer border-violet-400/80 shadow-[0_0_24px_-4px_rgba(167,139,250,0.5)]",
-              )}
-            >
-              {/* Defender Hit-Flash when Right takes a hit */}
-              {isImpacting && leftAttacked && (
-                <div
-                  className="hit-flash-overlay pointer-events-none absolute inset-0 rounded-xl bg-rose-500/40 ring-2 ring-rose-300"
-                  aria-hidden="true"
-                />
-              )}
-
-              {/* Floating Combat Popups */}
-              {hasImpacted && rightAttacked && (
-                <motion.span
-                  initial={{ opacity: 0, y: 10, scale: 0.8 }}
-                  animate={{ opacity: [0, 1, 1], y: [10, -12, -16], scale: [0.8, 1.1, 1] }}
-                  transition={{ duration: 0.55 }}
-                  className="font-arcade pointer-events-none absolute -top-3 left-3 z-20 rounded bg-violet-400 px-2 py-0.5 text-[9px] text-zinc-950 shadow-[0_0_12px_#a78bfa]"
-                >
-                  +{formatTenths(round.rightPoints)} PTS!
-                </motion.span>
-              )}
-              {hasImpacted && leftAttacked && (
-                <motion.span
-                  initial={{ opacity: 0, y: 8, scale: 0.85 }}
-                  animate={{ opacity: [0, 1, 1], y: [8, -12, -16], scale: [0.85, 1.05, 1] }}
-                  transition={{ duration: 0.55 }}
-                  className="font-arcade pointer-events-none absolute -top-3 right-3 z-20 rounded bg-rose-500 px-2 py-0.5 text-[9px] text-white shadow-[0_0_12px_#f43f5e]"
-                >
-                  -{damage} HP!
-                </motion.span>
-              )}
-
-              <div className="flex items-center justify-end gap-2.5 text-right">
-                <div className="min-w-0">
-                  <p className="truncate font-mono text-xs font-bold text-violet-300">
-                    @{right.login}
-                  </p>
-                  <p className="truncate text-[11px] text-muted-foreground">
-                    {rightHero.caption}
-                  </p>
-                </div>
-                <Avatar className="size-10 shrink-0 ring-2 ring-violet-400/80 sm:size-12">
-                  <AvatarImage src={right.avatarUrl} alt={`${right.login} avatar`} />
-                  <AvatarFallback className="font-mono text-xs">
-                    {initialsForFighter(right)}
-                  </AvatarFallback>
-                </Avatar>
-              </div>
-
-              <div className="space-y-1 text-right">
-                <p className="font-mono text-2xl font-bold tracking-tight text-foreground tabular-nums sm:text-4xl">
-                  {rightHero.primary}
-                </p>
-                <p className="font-mono text-[11px] text-muted-foreground">
-                  {rightHero.sub}
-                </p>
-              </div>
-            </motion.div>
-
-            {/* Animated SVG Slash / Starburst FX + Comic Callout Stamp */}
-            {hasImpacted && (
-              <CombatImpactOverlay
-                winner={round.winner}
-                variant={isDraw ? "clash" : move.variant}
-                callout={calloutWord}
-                isImpacting={isImpacting}
-              />
-            )}
-          </div>
-
-          {/* Animated Tug-of-War Energy Beam Clash */}
-          <div className="space-y-2.5">
-            <div className="relative flex h-4 w-full overflow-hidden rounded-full border border-border bg-zinc-950">
-              <motion.div
-                initial={{ width: "50%" }}
-                animate={{ width: hasImpacted ? `${leftShare}%` : "50%" }}
-                transition={{ duration: 0.45, ease: "easeOut" }}
-                className="h-full bg-gradient-to-r from-lime-500 to-lime-300 shadow-[0_0_16px_rgba(163,230,53,0.85)]"
-              />
-              <motion.div
-                initial={{ width: "50%" }}
-                animate={{ width: hasImpacted ? `${rightShare}%` : "50%" }}
-                transition={{ duration: 0.45, ease: "easeOut" }}
-                className="h-full bg-gradient-to-l from-violet-500 to-violet-300 shadow-[0_0_16px_rgba(167,139,250,0.85)]"
-              />
-              <div
-                className="meter-ticks pointer-events-none absolute inset-0"
-                aria-hidden="true"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-              <span className="font-mono font-semibold text-lime-300 tabular-nums">
-                {hasImpacted ? `${formatTenths(round.leftPoints)} pts` : "Charging..."}
-              </span>
-
-              <Badge
-                variant="outline"
-                className={cn(
-                  "font-arcade px-3 py-1 text-[9px] sm:text-[10px]",
-                  !hasImpacted && "border-border bg-secondary text-muted-foreground",
-                  hasImpacted &&
-                    leftAttacked &&
-                    "border-lime-400/65 bg-lime-400/15 text-lime-300",
-                  hasImpacted &&
-                    rightAttacked &&
-                    "border-violet-400/65 bg-violet-400/15 text-violet-300",
-                  hasImpacted &&
-                    isDraw &&
-                    "border-amber-300/60 bg-amber-300/15 text-amber-200",
-                )}
-              >
-                {!hasImpacted
-                  ? "CLASHING..."
-                  : isDraw
-                    ? "ROUND TIED"
-                    : leftAttacked
-                      ? `@${left.login} WINS ${move.code} (+${formatTenths(round.margin)})`
-                      : `@${right.login} WINS ${move.code} (+${formatTenths(round.margin)})`}
-              </Badge>
-
-              <span className="font-mono font-semibold text-violet-300 tabular-nums">
-                {hasImpacted ? `${formatTenths(round.rightPoints)} pts` : "Charging..."}
-              </span>
-            </div>
-          </div>
-        </div>
-      </Card>
-    </motion.div>
+      </div>
+    </motion.section>
   );
 }
 
@@ -876,10 +1024,9 @@ function CombatImpactOverlay({
     winner === "left"
       ? "#bef264"
       : winner === "right"
-        ? "#c4b5fd"
+        ? "#fdba74"
         : "#fde047";
 
-  // Position overlay over the defender side (right side if left won, left side if right won, center on draw)
   const targetPositionClass =
     winner === "left"
       ? "left-[54%] right-0"
@@ -895,7 +1042,6 @@ function CombatImpactOverlay({
       )}
       aria-hidden="true"
     >
-      {/* Animated SVG Slash / Starburst Graphic */}
       <svg
         viewBox="0 0 180 140"
         className="absolute inset-0 size-full overflow-visible"
@@ -914,7 +1060,7 @@ function CombatImpactOverlay({
               strokeLinecap="round"
               initial={{ pathLength: 0, opacity: 1 }}
               animate={{ pathLength: 1, opacity: isImpacting ? 1 : 0.25 }}
-              transition={{ duration: 0.22, ease: "easeOut" }}
+              transition={{ duration: 0.22, ease: UNSLOP_EASE }}
             />
             <motion.path
               d="M 30 34 Q 96 76 154 114"
@@ -924,7 +1070,7 @@ function CombatImpactOverlay({
               strokeLinecap="round"
               initial={{ pathLength: 0, opacity: 0.95 }}
               animate={{ pathLength: 1, opacity: isImpacting ? 0.9 : 0 }}
-              transition={{ duration: 0.26, delay: 0.04 }}
+              transition={{ duration: 0.26, delay: 0.04, ease: UNSLOP_EASE }}
             />
           </>
         )}
@@ -936,29 +1082,28 @@ function CombatImpactOverlay({
             fillOpacity="0.22"
             stroke={accentColor}
             strokeWidth="3"
-            initial={{ scale: 0.3, opacity: 1, rotate: -14 }}
+            initial={{ scale: 0.35, opacity: 1, rotate: -12 }}
             animate={{
-              scale: isImpacting ? 1.1 : 0.95,
+              scale: isImpacting ? 1.05 : 0.95,
               opacity: isImpacting ? 0.95 : 0.2,
               rotate: 4,
             }}
             style={{ transformOrigin: "90px 70px" }}
-            transition={{ duration: 0.28, ease: "easeOut" }}
+            transition={{ duration: 0.28, ease: UNSLOP_EASE }}
           />
         )}
       </svg>
 
-      {/* Bold Comic Impact Callout Stamp */}
       <motion.div
-        initial={{ scale: 0.35, rotate: -14, opacity: 0 }}
+        initial={{ scale: 0.5, rotate: -10, opacity: 0 }}
         animate={{
-          scale: isImpacting ? [0.4, 1.25, 1.05] : 0.95,
-          rotate: winner === "right" ? 7 : -7,
+          scale: isImpacting ? 1.06 : 0.95,
+          rotate: winner === "right" ? 6 : -6,
           opacity: isImpacting ? 1 : 0.85,
         }}
-        transition={{ duration: 0.3, ease: "easeOut" }}
+        transition={{ duration: 0.28, ease: UNSLOP_EASE }}
         style={{ color: accentColor }}
-        className="font-arcade combat-stamp relative z-10 text-center text-sm tracking-wider uppercase sm:text-lg"
+        className="font-arcade combat-stamp relative z-10 text-center text-sm tracking-wide uppercase sm:text-lg"
       >
         {callout}
       </motion.div>

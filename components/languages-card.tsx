@@ -17,20 +17,24 @@ export function LanguagesCard({ left, right }: LanguagesCardProps) {
   }
 
   return (
-    <Card className="overflow-hidden border border-border/90 bg-card/95">
-      <CardHeader className="border-b border-border/65 bg-background/35 pb-3">
+    <Card className="gap-0 overflow-hidden rounded-2xl border border-border bg-card py-0 ring-0">
+      <CardHeader className="border-b border-border p-5 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <CardTitle className="flex items-center gap-2 text-base font-bold tracking-wide">
-            <Code2 className="size-4 text-amber-300" aria-hidden="true" />
-            Most Used Languages
+          <CardTitle className="flex items-center gap-2 text-base font-medium text-foreground">
+            <Code2
+              className="size-4 text-muted-foreground"
+              strokeWidth={1.5}
+              aria-hidden="true"
+            />
+            Most used languages
           </CardTitle>
-          <Badge variant="outline" className="font-mono text-[11px] text-muted-foreground">
+          <Badge variant="outline" className="font-mono text-xs font-normal text-muted-foreground">
             Owned public non-fork repos
           </Badge>
         </div>
       </CardHeader>
 
-      <CardContent className="grid gap-4 pt-4 md:grid-cols-2">
+      <CardContent className="grid divide-y divide-border p-0 md:grid-cols-2 md:divide-x md:divide-y-0">
         <FighterLanguagePanel
           login={left.login}
           languages={left.telemetry.languages}
@@ -39,7 +43,7 @@ export function LanguagesCard({ left, right }: LanguagesCardProps) {
         <FighterLanguagePanel
           login={right.login}
           languages={right.telemetry.languages}
-          accent="violet"
+          accent="orange"
         />
       </CardContent>
     </Card>
@@ -53,45 +57,38 @@ function FighterLanguagePanel({
 }: {
   login: string;
   languages: LanguageStat[];
-  accent: "lime" | "violet";
+  accent: "lime" | "orange";
 }) {
   const isLime = accent === "lime";
   const topLang = languages[0];
 
   return (
-    <div
-      className={cn(
-        "min-w-0 space-y-3 rounded-xl border p-3.5",
-        isLime
-          ? "border-lime-400/25 bg-lime-400/[0.03]"
-          : "border-violet-400/25 bg-violet-400/[0.03]",
-      )}
-    >
+    <div className="min-w-0 space-y-3 p-5">
       <div className="flex items-center justify-between gap-2">
         <span
           className={cn(
-            "truncate font-mono text-xs font-semibold",
-            isLime ? "text-lime-300" : "text-violet-300",
+            "truncate font-mono text-xs font-medium",
+            isLime ? "text-lime-300" : "text-orange-300",
           )}
         >
           @{login}
         </span>
         {topLang && (
-          <span className="font-mono text-[11px] text-muted-foreground">
-            Top: <span className="font-semibold text-foreground">{topLang.name}</span>
+          <span className="font-mono text-xs text-muted-foreground">
+            Top <span className="font-medium text-foreground">{topLang.name}</span>
           </span>
         )}
       </div>
 
       {languages.length === 0 ? (
         <p className="text-xs text-muted-foreground">
-          No language byte data across public non-fork repositories.
+          No language byte data across public non-fork repositories
         </p>
       ) : (
         <>
           {/* Multi-color stacked bar */}
           <div
-            className="flex h-3 w-full overflow-hidden rounded-full border border-border/70 bg-zinc-900"
+            className="flex h-3 w-full overflow-hidden rounded-full border border-border bg-[#07080d]"
             role="img"
             aria-label={`${login} top languages: ${languages.map((l) => `${l.name} ${l.percentage.toFixed(2)}%`).join(", ")}`}
           >
@@ -109,16 +106,16 @@ function FighterLanguagePanel({
           </div>
 
           {/* 2-column percentage legend */}
-          <ul className="grid grid-cols-2 gap-x-3 gap-y-1.5 font-mono text-xs">
+          <ul className="grid grid-cols-2 gap-x-3 gap-y-2 font-mono text-xs">
             {languages.map((lang) => (
-              <li key={lang.name} className="flex min-w-0 items-center gap-1.5">
+              <li key={lang.name} className="flex min-w-0 items-center gap-2">
                 <span
-                  className="size-2.5 shrink-0 rounded-full"
+                  className="size-2 shrink-0 rounded-full"
                   style={{ backgroundColor: lang.color ?? "#94a3b8" }}
                   aria-hidden="true"
                 />
                 <span className="truncate text-foreground/95">{lang.name}</span>
-                <span className="ml-auto shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                <span className="ml-auto shrink-0 text-xs text-muted-foreground tabular-nums">
                   {lang.percentage.toFixed(2)}%
                 </span>
               </li>
