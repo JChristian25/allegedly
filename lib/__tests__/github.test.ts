@@ -7,30 +7,96 @@ import {
   buildGraphQLUserNode,
 } from "@/lib/fixtures";
 import {
-  BATTLE_GRAPHQL_QUERY,
+  FIGHTER_ACTIVITY_QUERY,
+  FIGHTER_REPOS_QUERY,
   GITHUB_GRAPHQL_ENDPOINT,
   fetchGitHubBattleProfiles,
 } from "@/lib/github";
 
 const FIXED_NOW = new Date("2026-11-30T12:00:00.000Z");
 
+function parseGraphQLBody(init?: RequestInit): {
+  query: string;
+  variables: Record<string, string>;
+} {
+  return JSON.parse(String(init?.body)) as {
+    query: string;
+    variables: Record<string, string>;
+  };
+}
+
+function pickActivityFields(node: ReturnType<typeof buildGraphQLUserNode>) {
+  return {
+    id: node.id,
+    login: node.login,
+    name: node.name,
+    avatarUrl: node.avatarUrl,
+    url: node.url,
+    createdAt: node.createdAt,
+    followers: node.followers,
+    contributionsCollection: node.contributionsCollection,
+    yearlyContributions: node.yearlyContributions,
+  };
+}
+
+function pickReposFields(node: ReturnType<typeof buildGraphQLUserNode>) {
+  return {
+    id: node.id,
+    pullRequests: node.pullRequests,
+    issues: node.issues,
+    repositories: node.repositories,
+  };
+}
+
+function createSplitGraphQLFetch(
+  nodesByLogin: Record<string, unknown | ((query: string) => Response)>,
+): typeof fetch {
+  return async (_input, init) => {
+    const parsed = parseGraphQLBody(init);
+    const login = parsed.variables.login?.toLowerCase() ?? "";
+    const entry = nodesByLogin[login];
+
+    if (typeof entry === "function") {
+      return entry(parsed.query);
+    }
+
+    return new Response(
+      JSON.stringify({ data: { user: entry ?? null } }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  };
+}
+
 describe("GitHub GraphQL adapter & battle service", () => {
-  it("sends one GraphQL request with shared 90-day and 1-year timestamps and populates telemetry & languages", async () => {
-    let callCount = 0;
-    let capturedUrl = "";
-    let capturedInit: RequestInit | undefined;
+  it("sends four parallel GraphQL requests with shared 90-day and 1-year timestamps and populates telemetry & languages", async () => {
+    const capturedRequests: Array<{
+      url: string;
+      method: string | undefined;
+      query: string;
+      variables: Record<string, string>;
+    }> = [];
+
+    const aliceNode = buildGraphQLUserNode({ ...SAMPLE_ALICE_RAW, login: "Alice" });
+    const bobNode = buildGraphQLUserNode({ ...SAMPLE_BOB_RAW, login: "Bob" });
 
     const mockFetch: typeof fetch = async (input, init) => {
-      callCount += 1;
-      capturedUrl = String(input);
-      capturedInit = init;
+      const parsedBody = parseGraphQLBody(init);
+      capturedRequests.push({
+        url: String(input),
+        method: init?.method,
+        query: parsedBody.query,
+        variables: parsedBody.variables,
+      });
+
+      const node =
+        parsedBody.variables.login === "alice" ? aliceNode : bobNode;
+      const userPayload =
+        parsedBody.query === FIGHTER_ACTIVITY_QUERY
+          ? pickActivityFields(node)
+          : pickReposFields(node);
+
       return new Response(
-        JSON.stringify({
-          data: {
-            left: buildGraphQLUserNode({ ...SAMPLE_ALICE_RAW, login: "Alice" }),
-            right: buildGraphQLUserNode({ ...SAMPLE_BOB_RAW, login: "Bob" }),
-          },
-        }),
+        JSON.stringify({ data: { user: userPayload } }),
         { status: 200, headers: { "Content-Type": "application/json" } },
       );
     };
@@ -40,32 +106,32 @@ describe("GitHub GraphQL adapter & battle service", () => {
       { token: "ghp_test_token_123", fetchFn: mockFetch, now: FIXED_NOW },
     );
 
-    expect(callCount).toBe(1);
-    expect(capturedUrl).toBe(GITHUB_GRAPHQL_ENDPOINT);
-    expect(capturedInit?.method).toBe("POST");
+    expect(FIGHTER_ACTIVITY_QUERY).not.toContain("repositoriesContributedTo");
+    expect(FIGHTER_REPOS_QUERY).not.toContain("repositoriesContributedTo");
+    expect(capturedRequests).toHaveLength(4);
+    for (const req of capturedRequests) {
+      expect(req.url).toBe(GITHUB_GRAPHQL_ENDPOINT);
+      expect(req.method).toBe("POST");
+    }
 
-    const parsedBody = JSON.parse(String(capturedInit?.body)) as {
-      query: string;
-      variables: {
-        left: string;
-        right: string;
-        from: string;
-        yearFrom: string;
-        to: string;
-      };
-    };
-
-    expect(parsedBody.query).toBe(BATTLE_GRAPHQL_QUERY);
-    expect(parsedBody.variables).toEqual({
-      left: "alice",
-      right: "bob",
+    const expectedActivityVars = (login: string) => ({
+      login,
       from: "2026-09-01T12:00:00.000Z",
       yearFrom: "2025-12-01T12:00:00.000Z",
       to: "2026-11-30T12:00:00.000Z",
     });
 
+    expect(capturedRequests.map((req) => [req.query, req.variables])).toEqual([
+      [FIGHTER_ACTIVITY_QUERY, expectedActivityVars("alice")],
+      [FIGHTER_REPOS_QUERY, { login: "alice" }],
+      [FIGHTER_ACTIVITY_QUERY, expectedActivityVars("bob")],
+      [FIGHTER_REPOS_QUERY, { login: "bob" }],
+    ]);
+
     expect(result.status).toBe(200);
-    expect(result.cacheControl).toBe("public, max-age=0, s-maxage=300");
+    expect(result.cacheControl).toBe(
+      "public, max-age=0, s-maxage=300, stale-while-revalidate=600",
+    );
     if (result.status === 200) {
       expect(result.body.fighters.left.login).toBe("Alice");
       expect(result.body.fighters.right.login).toBe("Bob");
@@ -84,26 +150,20 @@ describe("GitHub GraphQL adapter & battle service", () => {
   });
 
   it("enriches profile contributions from .contribs when higher (including private activity) and falls back cleanly on errors", async () => {
-    const graphqlFetch: typeof fetch = async () =>
-      new Response(
-        JSON.stringify({
-          data: {
-            left: buildGraphQLUserNode({
-              ...SAMPLE_ALICE_RAW,
-              login: "JChristian25",
-            }),
-            right: buildGraphQLUserNode({
-              ...SAMPLE_BOB_RAW,
-              login: "bob",
-            }),
-          },
-        }),
-        { status: 200 },
-      );
+    const graphqlFetch = createSplitGraphQLFetch({
+      jchristian25: buildGraphQLUserNode({
+        ...SAMPLE_ALICE_RAW,
+        login: "JChristian25",
+      }),
+      bob: buildGraphQLUserNode({
+        ...SAMPLE_BOB_RAW,
+        login: "bob",
+      }),
+    });
 
     const contribsFetch: typeof fetch = async (input) => {
       const url = String(input);
-      if (url.includes("JChristian25.contribs")) {
+      if (url.toLowerCase().includes("jchristian25.contribs")) {
         return new Response(
           JSON.stringify({
             schema: "v2",
@@ -185,16 +245,10 @@ describe("GitHub GraphQL adapter & battle service", () => {
       login: "bob",
     };
 
-    const mockFetch: typeof fetch = async () =>
-      new Response(
-        JSON.stringify({
-          data: {
-            left: buildGraphQLUserNode(zeroLeft),
-            right: buildGraphQLUserNode(zeroRight),
-          },
-        }),
-        { status: 200 },
-      );
+    const mockFetch = createSplitGraphQLFetch({
+      alice: buildGraphQLUserNode(zeroLeft),
+      bob: buildGraphQLUserNode(zeroRight),
+    });
 
     const result = await executeBattleRequest(
       new URLSearchParams("left=alice&right=bob"),
@@ -210,16 +264,10 @@ describe("GitHub GraphQL adapter & battle service", () => {
   });
 
   it("rejects duplicate resolved GitHub user IDs as 400 INVALID_INPUT", async () => {
-    const mockFetch: typeof fetch = async () =>
-      new Response(
-        JSON.stringify({
-          data: {
-            left: buildGraphQLUserNode({ ...SAMPLE_ALICE_RAW, id: "SAME_USER_ID" }),
-            right: buildGraphQLUserNode({ ...SAMPLE_BOB_RAW, id: "SAME_USER_ID" }),
-          },
-        }),
-        { status: 200 },
-      );
+    const mockFetch = createSplitGraphQLFetch({
+      alice: buildGraphQLUserNode({ ...SAMPLE_ALICE_RAW, id: "SAME_USER_ID" }),
+      "alice-old-handle": buildGraphQLUserNode({ ...SAMPLE_BOB_RAW, id: "SAME_USER_ID" }),
+    });
 
     const result = await executeBattleRequest(
       new URLSearchParams("left=alice&right=alice-old-handle"),
@@ -237,37 +285,48 @@ describe("GitHub GraphQL adapter & battle service", () => {
   it("maps left, right, and both NOT_FOUND GraphQL errors to 404 PROFILE_NOT_FOUND", async () => {
     const cases: Array<{
       side: "left" | "right" | "both";
-      payload: unknown;
+      missingLogins: string[];
     }> = [
-      {
-        side: "left",
-        payload: {
-          data: { left: null, right: buildGraphQLUserNode(SAMPLE_BOB_RAW) },
-          errors: [{ type: "NOT_FOUND", path: ["left"], message: "Could not resolve to a User" }],
-        },
-      },
-      {
-        side: "right",
-        payload: {
-          data: { left: buildGraphQLUserNode(SAMPLE_ALICE_RAW), right: null },
-          errors: [{ type: "NOT_FOUND", path: ["right"], message: "Could not resolve to a User" }],
-        },
-      },
-      {
-        side: "both",
-        payload: {
-          data: { left: null, right: null },
-          errors: [
-            { type: "NOT_FOUND", path: ["left"], message: "Could not resolve left" },
-            { type: "NOT_FOUND", path: ["right"], message: "Could not resolve right" },
-          ],
-        },
-      },
+      { side: "left", missingLogins: ["alice"] },
+      { side: "right", missingLogins: ["bob"] },
+      { side: "both", missingLogins: ["alice", "bob"] },
     ];
 
     for (const testCase of cases) {
-      const mockFetch: typeof fetch = async () =>
-        new Response(JSON.stringify(testCase.payload), { status: 200 });
+      const mockFetch = createSplitGraphQLFetch({
+        alice: testCase.missingLogins.includes("alice")
+          ? () =>
+              new Response(
+                JSON.stringify({
+                  data: { user: null },
+                  errors: [
+                    {
+                      type: "NOT_FOUND",
+                      path: ["user"],
+                      message: "Could not resolve to a User",
+                    },
+                  ],
+                }),
+                { status: 200 },
+              )
+          : buildGraphQLUserNode(SAMPLE_ALICE_RAW),
+        bob: testCase.missingLogins.includes("bob")
+          ? () =>
+              new Response(
+                JSON.stringify({
+                  data: { user: null },
+                  errors: [
+                    {
+                      type: "NOT_FOUND",
+                      path: ["user"],
+                      message: "Could not resolve to a User",
+                    },
+                  ],
+                }),
+                { status: 200 },
+              )
+          : buildGraphQLUserNode(SAMPLE_BOB_RAW),
+      });
 
       const result = await executeBattleRequest(
         new URLSearchParams("left=alice&right=bob"),
@@ -383,55 +442,65 @@ describe("GitHub GraphQL adapter & battle service", () => {
     expect(JSON.stringify(serverErrRes.body)).not.toContain("RAW_UPSTREAM_INTERNAL_STACK_TRACE");
     expect(JSON.stringify(serverErrRes.body)).not.toContain("secret-token-should-not-leak");
 
-    const partialPayloads = [
-      {
-        data: {
-          left: { ...buildGraphQLUserNode(SAMPLE_ALICE_RAW), contributionsCollection: null },
-          right: buildGraphQLUserNode(SAMPLE_BOB_RAW),
-        },
-      },
-      {
-        data: {
-          left: {
-            ...buildGraphQLUserNode(SAMPLE_ALICE_RAW),
-            contributionsCollection: {
-              totalCommitContributions: 10,
-              totalPullRequestContributions: 2,
-            },
+    const aliceValid = buildGraphQLUserNode(SAMPLE_ALICE_RAW);
+    const bobValid = buildGraphQLUserNode(SAMPLE_BOB_RAW);
+
+    const partialFetchers: Array<typeof fetch> = [
+      createSplitGraphQLFetch({
+        alice: { ...aliceValid, contributionsCollection: null },
+        bob: bobValid,
+      }),
+      createSplitGraphQLFetch({
+        alice: {
+          ...aliceValid,
+          contributionsCollection: {
+            totalCommitContributions: 10,
+            totalPullRequestContributions: 2,
           },
-          right: buildGraphQLUserNode(SAMPLE_BOB_RAW),
         },
-      },
-      {
-        data: {
-          left: buildGraphQLUserNode(SAMPLE_ALICE_RAW),
-          right: { ...buildGraphQLUserNode(SAMPLE_BOB_RAW), repositories: null },
-        },
-      },
-      {
-        data: {
-          left: { ...buildGraphQLUserNode(SAMPLE_ALICE_RAW), yearlyContributions: null },
-          right: buildGraphQLUserNode(SAMPLE_BOB_RAW),
-        },
-      },
-      {
-        data: {
-          left: buildGraphQLUserNode(SAMPLE_ALICE_RAW),
-          right: { ...buildGraphQLUserNode(SAMPLE_BOB_RAW), followers: null },
-        },
-      },
-      {
-        data: {
-          left: buildGraphQLUserNode(SAMPLE_ALICE_RAW),
-          right: buildGraphQLUserNode(SAMPLE_BOB_RAW),
-        },
-        errors: [{ type: "INTERNAL", message: "Upstream partial failure" }],
-      },
+        bob: bobValid,
+      }),
+      createSplitGraphQLFetch({
+        alice: aliceValid,
+        bob: { ...bobValid, repositories: null },
+      }),
+      createSplitGraphQLFetch({
+        alice: { ...aliceValid, yearlyContributions: null },
+        bob: bobValid,
+      }),
+      createSplitGraphQLFetch({
+        alice: aliceValid,
+        bob: { ...bobValid, followers: null },
+      }),
+      createSplitGraphQLFetch({
+        alice: () =>
+          new Response(
+            JSON.stringify({
+              data: { user: aliceValid },
+              errors: [{ type: "INTERNAL", message: "Upstream partial failure" }],
+            }),
+            { status: 200 },
+          ),
+        bob: bobValid,
+      }),
+      createSplitGraphQLFetch({
+        alice: (query: string) =>
+          new Response(
+            JSON.stringify({
+              data: {
+                user:
+                  query === FIGHTER_ACTIVITY_QUERY
+                    ? pickActivityFields(aliceValid)
+                    : { ...pickReposFields(aliceValid), id: "DIFFERENT_USER_ID" },
+              },
+            }),
+            { status: 200 },
+          ),
+        bob: bobValid,
+      }),
     ];
 
-    for (const payload of partialPayloads) {
-      const partialFetch: typeof fetch = async () =>
-        new Response(JSON.stringify(payload), { status: 200 });
+    for (const partialFetch of partialFetchers) {
       const partialRes = await executeBattleRequest(
         new URLSearchParams("left=alice&right=bob"),
         { token: "ghp_test", fetchFn: partialFetch, now: FIXED_NOW },
@@ -466,5 +535,29 @@ describe("GET /api/battle route handler", () => {
     const json = (await res.json()) as { code: string; side?: string };
     expect(json.code).toBe("INVALID_INPUT");
     expect(json.side).toBe("left");
+  });
+
+  it("supports valid mode query parameters and rejects invalid mode values", async () => {
+    const invalidReq = new Request(
+      "http://localhost:3000/api/battle?left=alice&right=bob&mode=turbo",
+    );
+    const invalidRes = await battleRouteGET(invalidReq);
+    expect(invalidRes.status).toBe(400);
+    expect(invalidRes.headers.get("cache-control")).toBe("no-store");
+
+    const mockFetch = createSplitGraphQLFetch({
+      alice: buildGraphQLUserNode(SAMPLE_ALICE_RAW),
+      bob: buildGraphQLUserNode(SAMPLE_BOB_RAW),
+    });
+
+    const grindRes = await executeBattleRequest(
+      new URLSearchParams("left=alice&right=bob&mode=grind"),
+      { token: "ghp_test", fetchFn: mockFetch, now: FIXED_NOW },
+    );
+    expect(grindRes.status).toBe(200);
+    if (grindRes.status === 200) {
+      expect(grindRes.body.mode).toBe("grind");
+      expect(grindRes.body.fighters.left.archetype.title).toBeTruthy();
+    }
   });
 });

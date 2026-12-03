@@ -1,7 +1,10 @@
 import { fetchGitHubBattleProfiles } from "./github";
 import { validateBattleSearchParams } from "./handles";
-import { scoreBattle } from "./scoring";
+import { parseBattleMode, scoreBattle } from "./scoring";
 import type { BattleErrorResponse, BattleSuccessResponse } from "./types";
+
+export const BATTLE_SUCCESS_CACHE_CONTROL =
+  "public, max-age=0, s-maxage=300, stale-while-revalidate=600";
 
 export type BattleServiceResult =
   | {
@@ -33,6 +36,27 @@ export async function executeBattleRequest(
       status: 400,
       cacheControl: "no-store",
       body: validation.error,
+    };
+  }
+
+  const modeValues = searchParams.getAll("mode");
+  if (modeValues.length > 1) {
+    return {
+      status: 400,
+      cacheControl: "no-store",
+      body: {
+        code: "INVALID_INPUT",
+        message: "Malformed query parameters: provide a single mode value.",
+      },
+    };
+  }
+
+  const modeResult = parseBattleMode(modeValues[0] ?? null);
+  if (!modeResult.ok) {
+    return {
+      status: 400,
+      cacheControl: "no-store",
+      body: modeResult.error,
     };
   }
 
@@ -87,11 +111,12 @@ export async function executeBattleRequest(
   const scored = scoreBattle(fetchResult.left, fetchResult.right, {
     window: fetchResult.window,
     fetchedAt: fetchResult.fetchedAt,
+    mode: modeResult.mode,
   });
 
   return {
     status: 200,
-    cacheControl: "public, max-age=0, s-maxage=300",
+    cacheControl: BATTLE_SUCCESS_CACHE_CONTROL,
     body: scored,
   };
 }

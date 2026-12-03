@@ -17,80 +17,82 @@ import type {
 } from "./types";
 
 export const GITHUB_GRAPHQL_ENDPOINT = "https://api.github.com/graphql";
-export const GITHUB_TIMEOUT_MS = 8000;
-export const CONTRIBS_TIMEOUT_MS = 3500;
+export const GITHUB_TIMEOUT_MS = 15000;
+export const CONTRIBS_TIMEOUT_MS = 4000;
 export const WINDOW_DAYS = 90;
 export const YEAR_WINDOW_SPAN_DAYS = 364;
 const NINETY_DAYS_MS = WINDOW_DAYS * 24 * 60 * 60 * 1000;
 const YEAR_SPAN_MS = YEAR_WINDOW_SPAN_DAYS * 24 * 60 * 60 * 1000;
 
-export const BATTLE_GRAPHQL_QUERY = `
-query Battle($left: String!, $right: String!, $from: DateTime!, $yearFrom: DateTime!, $to: DateTime!) {
-  left: user(login: $left) { ...Fighter }
-  right: user(login: $right) { ...Fighter }
-}
-
-fragment Fighter on User {
-  id
-  login
-  name
-  avatarUrl
-  url
-  createdAt
-  followers {
-    totalCount
-  }
-  pullRequests {
-    totalCount
-  }
-  issues {
-    totalCount
-  }
-  repositoriesContributedTo(contributionTypes: [COMMIT, ISSUE, PULL_REQUEST, REPOSITORY]) {
-    totalCount
-  }
-  contributionsCollection(from: $from, to: $to) {
-    totalCommitContributions
-    totalPullRequestContributions
-    totalPullRequestReviewContributions
-    restrictedContributionsCount
-  }
-  yearlyContributions: contributionsCollection(from: $yearFrom, to: $to) {
-    totalIssueContributions
-    restrictedContributionsCount
-    contributionCalendar {
-      totalContributions
-      weeks {
-        contributionDays {
-          date
-          contributionCount
-          contributionLevel
+export const FIGHTER_ACTIVITY_QUERY = `
+query FighterActivity($login: String!, $from: DateTime!, $yearFrom: DateTime!, $to: DateTime!) {
+  user(login: $login) {
+    id
+    login
+    name
+    avatarUrl
+    url
+    createdAt
+    followers {
+      totalCount
+    }
+    contributionsCollection(from: $from, to: $to) {
+      totalCommitContributions
+      totalPullRequestContributions
+      totalPullRequestReviewContributions
+      restrictedContributionsCount
+    }
+    yearlyContributions: contributionsCollection(from: $yearFrom, to: $to) {
+      totalIssueContributions
+      restrictedContributionsCount
+      contributionCalendar {
+        totalContributions
+        weeks {
+          contributionDays {
+            date
+            contributionCount
+            contributionLevel
+          }
         }
       }
     }
   }
-  repositories(
-    first: 25
-    privacy: PUBLIC
-    isFork: false
-    ownerAffiliations: [OWNER]
-    orderBy: { field: STARGAZERS, direction: DESC }
-  ) {
-    totalCount
-    nodes {
-      nameWithOwner
-      url
-      stargazerCount
-      primaryLanguage {
-        name
-        color
-      }
-      languages(first: 8, orderBy: { field: SIZE, direction: DESC }) {
-        edges {
-          size
-          node {
-            name
-            color
+}
+`.trim();
+
+export const FIGHTER_REPOS_QUERY = `
+query FighterRepos($login: String!) {
+  user(login: $login) {
+    id
+    pullRequests {
+      totalCount
+    }
+    issues {
+      totalCount
+    }
+    repositories(
+      first: 25
+      privacy: PUBLIC
+      isFork: false
+      ownerAffiliations: [OWNER]
+      orderBy: { field: STARGAZERS, direction: DESC }
+    ) {
+      totalCount
+      nodes {
+        nameWithOwner
+        url
+        stargazerCount
+        primaryLanguage {
+          name
+          color
+        }
+        languages(first: 8, orderBy: { field: SIZE, direction: DESC }) {
+          edges {
+            size
+            node {
+              name
+              color
+            }
           }
         }
       }
@@ -123,12 +125,28 @@ interface GraphQLErrorItem {
 
 interface GraphQLResponseBody {
   data?: {
-    left?: unknown;
-    right?: unknown;
+    user?: unknown;
   } | null;
   errors?: unknown;
   message?: unknown;
 }
+
+type SingleGraphQLQueryResult =
+  | {
+      kind: "ok";
+      user: Record<string, unknown>;
+    }
+  | {
+      kind: "not_found";
+    }
+  | {
+      kind: "rate_limited";
+      failure: Extract<GitHubFetchResult, { ok: false }>;
+    }
+  | {
+      kind: "unavailable";
+      failure: Extract<GitHubFetchResult, { ok: false }>;
+    };
 
 export function computeRollingWindow(now: Date = new Date()): {
   window: BattleWindow;
@@ -214,15 +232,13 @@ function isRateLimitGraphQLError(err: GraphQLErrorItem): boolean {
   );
 }
 
-function getNotFoundSide(err: GraphQLErrorItem): BattleSide | null {
-  if (err.type !== "NOT_FOUND" || !Array.isArray(err.path) || err.path.length !== 1) {
-    return null;
-  }
-  const target = err.path[0];
-  if (target === "left" || target === "right") {
-    return target;
-  }
-  return null;
+function isUserNotFoundError(err: GraphQLErrorItem): boolean {
+  return (
+    err.type === "NOT_FOUND" &&
+    Array.isArray(err.path) &&
+    err.path.length === 1 &&
+    err.path[0] === "user"
+  );
 }
 
 function parsePrimaryLanguage(
@@ -343,11 +359,18 @@ function parseFighterNode(node: unknown, now: Date): RawFighterProfile | null {
     !isNonNegativeInteger(pullRequests.totalCount) ||
     !isRecord(issues) ||
     !isNonNegativeInteger(issues.totalCount) ||
-    !isRecord(repositoriesContributedTo) ||
-    !isNonNegativeInteger(repositoriesContributedTo.totalCount)
+    (repositoriesContributedTo !== undefined &&
+      (!isRecord(repositoriesContributedTo) ||
+        !isNonNegativeInteger(repositoriesContributedTo.totalCount)))
   ) {
     return null;
   }
+
+  const contributedToCount =
+    isRecord(repositoriesContributedTo) &&
+    isNonNegativeInteger(repositoriesContributedTo.totalCount)
+      ? repositoriesContributedTo.totalCount
+      : 0;
 
   if (!isRecord(contributionsCollection)) return null;
 
@@ -451,7 +474,7 @@ function parseFighterNode(node: unknown, now: Date): RawFighterProfile | null {
       stars: totalStarsEarned,
       publicRepos: repositories.totalCount,
       followers: followers.totalCount,
-      contributedTo: repositoriesContributedTo.totalCount,
+      contributedTo: contributedToCount,
       accountAgeDays: accountAge.totalDays,
     },
     repositories: topThreeRepos,
@@ -464,7 +487,7 @@ function parseFighterNode(node: unknown, now: Date): RawFighterProfile | null {
       allTimePullRequests: pullRequests.totalCount,
       allTimeIssues: issues.totalCount,
       yearlyIssues: yearlyContributions.totalIssueContributions,
-      contributedTo: repositoriesContributedTo.totalCount,
+      contributedTo: contributedToCount,
       totalStarsEarned,
       ...contributionStats,
       languages,
@@ -473,16 +496,27 @@ function parseFighterNode(node: unknown, now: Date): RawFighterProfile | null {
   };
 }
 
-async function enrichProfileWithPublicContribs(
-  profile: RawFighterProfile,
+type ParsedPublicContribs = NonNullable<
+  ReturnType<typeof parsePublicContribsCalendar>
+>;
+
+export async function fetchPublicContribsCalendar(
+  login: string,
   contribsFetchFn: typeof fetch,
-): Promise<RawFighterProfile> {
+  parentSignal?: AbortSignal,
+): Promise<ParsedPublicContribs | null> {
+  if (parentSignal?.aborted) {
+    return null;
+  }
+
   const controller = new AbortController();
+  const onParentAbort = () => controller.abort();
+  parentSignal?.addEventListener("abort", onParentAbort, { once: true });
   const timeoutHandle = setTimeout(() => controller.abort(), CONTRIBS_TIMEOUT_MS);
 
   try {
     const response = await contribsFetchFn(
-      `https://github.com/${encodeURIComponent(profile.login)}.contribs`,
+      `https://github.com/${encodeURIComponent(login)}.contribs`,
       {
         headers: {
           Accept: "application/json",
@@ -494,45 +528,52 @@ async function enrichProfileWithPublicContribs(
     );
 
     if (!response.ok) {
-      return profile;
+      return null;
     }
 
     const raw: unknown = await response.json();
-    const parsed = parsePublicContribsCalendar(raw);
-    if (!parsed || !profile.telemetry) {
-      return profile;
-    }
-
-    // Prefer the profile calendar when it exposes equal or higher totals (such as anonymized private/org activity).
-    if (parsed.totalContributions < profile.telemetry.yearlyContributions) {
-      return profile;
-    }
-
-    const stats = computeContributionStats(parsed.weeks, parsed.totalContributions);
-
-    return {
-      ...profile,
-      metrics: {
-        ...profile.metrics,
-        yearlyContributions: stats.yearlyContributions,
-        longestStreakDays: stats.longestStreak.days,
-        currentStreakDays: stats.currentStreak.days,
-        activeDays: stats.activeDays,
-      },
-      telemetry: {
-        ...profile.telemetry,
-        includesPrivateContributions:
-          profile.telemetry.includesPrivateContributions ||
-          parsed.includesPrivateContributions,
-        ...stats,
-        weeks: parsed.weeks,
-      },
-    };
+    return parsePublicContribsCalendar(raw);
   } catch {
-    return profile;
+    return null;
   } finally {
     clearTimeout(timeoutHandle);
+    parentSignal?.removeEventListener("abort", onParentAbort);
   }
+}
+
+function applyPublicContribsEnrichment(
+  profile: RawFighterProfile,
+  parsed: ParsedPublicContribs | null,
+): RawFighterProfile {
+  if (!parsed || !profile.telemetry) {
+    return profile;
+  }
+
+  // Prefer the profile calendar when it exposes equal or higher totals (such as anonymized private/org activity).
+  if (parsed.totalContributions < profile.telemetry.yearlyContributions) {
+    return profile;
+  }
+
+  const stats = computeContributionStats(parsed.weeks, parsed.totalContributions);
+
+  return {
+    ...profile,
+    metrics: {
+      ...profile.metrics,
+      yearlyContributions: stats.yearlyContributions,
+      longestStreakDays: stats.longestStreak.days,
+      currentStreakDays: stats.currentStreak.days,
+      activeDays: stats.activeDays,
+    },
+    telemetry: {
+      ...profile.telemetry,
+      includesPrivateContributions:
+        profile.telemetry.includesPrivateContributions ||
+        parsed.includesPrivateContributions,
+      ...stats,
+      weeks: parsed.weeks,
+    },
+  };
 }
 
 function rateLimitFailure(
@@ -598,26 +639,17 @@ function buildNotFoundError(
   };
 }
 
-export async function fetchGitHubBattleProfiles(params: {
-  left: string;
-  right: string;
+async function executeSingleGraphQLQuery(params: {
+  query: string;
+  variables: Record<string, string>;
   token: string;
-  now?: Date;
-  fetchFn?: typeof fetch;
-  contribsFetchFn?: typeof fetch | null;
-  timeoutMs?: number;
-}): Promise<GitHubFetchResult> {
-  const now = params.now ?? new Date();
-  const { window, yearFrom, fetchedAt } = computeRollingWindow(now);
-  const fetchFn = params.fetchFn ?? fetch;
-  const timeoutMs = params.timeoutMs ?? GITHUB_TIMEOUT_MS;
-
-  const controller = new AbortController();
-  const timeoutHandle = setTimeout(() => controller.abort(), timeoutMs);
-
+  now: Date;
+  fetchFn: typeof fetch;
+  signal: AbortSignal;
+}): Promise<SingleGraphQLQueryResult> {
   let response: Response;
   try {
-    response = await fetchFn(GITHUB_GRAPHQL_ENDPOINT, {
+    response = await params.fetchFn(GITHUB_GRAPHQL_ENDPOINT, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${params.token}`,
@@ -626,25 +658,25 @@ export async function fetchGitHubBattleProfiles(params: {
         "User-Agent": "allegedly-app",
       },
       body: JSON.stringify({
-        query: BATTLE_GRAPHQL_QUERY,
-        variables: {
-          left: params.left,
-          right: params.right,
-          from: window.from,
-          yearFrom,
-          to: window.to,
-        },
+        query: params.query,
+        variables: params.variables,
       }),
       cache: "no-store",
-      signal: controller.signal,
+      signal: params.signal,
     });
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
-      return unavailableFailure("GitHub took too long to respond. Please try again.");
+      return {
+        kind: "unavailable",
+        failure: unavailableFailure(
+          "GitHub took too long to respond. Please try again.",
+        ),
+      };
     }
-    return unavailableFailure("Could not reach GitHub. Please try again.");
-  } finally {
-    clearTimeout(timeoutHandle);
+    return {
+      kind: "unavailable",
+      failure: unavailableFailure("Could not reach GitHub. Please try again."),
+    };
   }
 
   let body: GraphQLResponseBody | null = null;
@@ -666,15 +698,26 @@ export async function fetchGitHubBattleProfiles(params: {
         /rate\s*limit/i.test(bodyMessage)));
 
   if (isHttpRateLimited) {
-    return rateLimitFailure(response.headers, now);
+    return {
+      kind: "rate_limited",
+      failure: rateLimitFailure(response.headers, params.now),
+    };
   }
 
   if (!response.ok) {
-    return unavailableFailure("GitHub is currently unavailable. Please try again.");
+    return {
+      kind: "unavailable",
+      failure: unavailableFailure(
+        "GitHub is currently unavailable. Please try again.",
+      ),
+    };
   }
 
   if (!body) {
-    return unavailableFailure("Received an unreadable response from GitHub.");
+    return {
+      kind: "unavailable",
+      failure: unavailableFailure("Received an unreadable response from GitHub."),
+    };
   }
 
   const rawErrors = Array.isArray(body.errors)
@@ -682,48 +725,214 @@ export async function fetchGitHubBattleProfiles(params: {
     : [];
 
   if (rawErrors.some(isRateLimitGraphQLError)) {
-    return rateLimitFailure(response.headers, now);
+    return {
+      kind: "rate_limited",
+      failure: rateLimitFailure(response.headers, params.now),
+    };
   }
 
-  const missingSides = new Set<BattleSide>();
+  let hasNotFoundError = false;
   for (const err of rawErrors) {
-    const notFoundSide = getNotFoundSide(err);
-    if (notFoundSide) {
-      missingSides.add(notFoundSide);
+    if (isUserNotFoundError(err)) {
+      hasNotFoundError = true;
     } else {
-      return unavailableFailure(
-        "GitHub returned an incomplete GraphQL response. Please try again.",
-      );
+      return {
+        kind: "unavailable",
+        failure: unavailableFailure(
+          "GitHub returned an incomplete GraphQL response. Please try again.",
+        ),
+      };
     }
   }
 
-  if (missingSides.size > 0) {
-    return buildNotFoundError(missingSides, params.left, params.right);
+  if (hasNotFoundError) {
+    return { kind: "not_found" };
   }
 
   if (!isRecord(body.data)) {
-    return unavailableFailure("GitHub returned incomplete profile data.");
+    return {
+      kind: "unavailable",
+      failure: unavailableFailure("GitHub returned incomplete profile data."),
+    };
   }
 
-  let leftProfile = parseFighterNode(body.data.left, now);
-  let rightProfile = parseFighterNode(body.data.right, now);
-
-  if (!leftProfile || !rightProfile) {
-    return unavailableFailure(
-      "GitHub returned incomplete fighter statistics. Please try again.",
-    );
+  if (!isRecord(body.data.user)) {
+    return {
+      kind: "unavailable",
+      failure: unavailableFailure(
+        "GitHub returned incomplete fighter statistics. Please try again.",
+      ),
+    };
   }
 
+  return {
+    kind: "ok",
+    user: body.data.user,
+  };
+}
+
+function mergeFighterQueryNodes(
+  activityUser: Record<string, unknown>,
+  reposUser: Record<string, unknown>,
+  now: Date,
+): RawFighterProfile | null {
+  if (
+    !isNonEmptyString(activityUser.id) ||
+    !isNonEmptyString(reposUser.id) ||
+    activityUser.id !== reposUser.id
+  ) {
+    return null;
+  }
+
+  return parseFighterNode({ ...activityUser, ...reposUser }, now);
+}
+
+export async function fetchGitHubBattleProfiles(params: {
+  left: string;
+  right: string;
+  token: string;
+  now?: Date;
+  fetchFn?: typeof fetch;
+  contribsFetchFn?: typeof fetch | null;
+  timeoutMs?: number;
+}): Promise<GitHubFetchResult> {
+  const now = params.now ?? new Date();
+  const { window, yearFrom, fetchedAt } = computeRollingWindow(now);
+  const fetchFn = params.fetchFn ?? fetch;
+  const timeoutMs = params.timeoutMs ?? GITHUB_TIMEOUT_MS;
   const effectiveContribsFetchFn =
     params.contribsFetchFn === null
       ? null
       : (params.contribsFetchFn ?? (params.fetchFn ? null : fetch));
 
-  if (effectiveContribsFetchFn) {
-    [leftProfile, rightProfile] = await Promise.all([
-      enrichProfileWithPublicContribs(leftProfile, effectiveContribsFetchFn),
-      enrichProfileWithPublicContribs(rightProfile, effectiveContribsFetchFn),
-    ]);
+  const graphqlController = new AbortController();
+  const graphqlTimeoutHandle = setTimeout(
+    () => graphqlController.abort(),
+    timeoutMs,
+  );
+  const contribsController = new AbortController();
+
+  const contribsPromise = effectiveContribsFetchFn
+    ? Promise.all([
+        fetchPublicContribsCalendar(
+          params.left,
+          effectiveContribsFetchFn,
+          contribsController.signal,
+        ),
+        fetchPublicContribsCalendar(
+          params.right,
+          effectiveContribsFetchFn,
+          contribsController.signal,
+        ),
+      ])
+    : null;
+
+  const [leftActivity, leftRepos, rightActivity, rightRepos] = await Promise.all([
+    executeSingleGraphQLQuery({
+      query: FIGHTER_ACTIVITY_QUERY,
+      variables: {
+        login: params.left,
+        from: window.from,
+        yearFrom,
+        to: window.to,
+      },
+      token: params.token,
+      now,
+      fetchFn,
+      signal: graphqlController.signal,
+    }),
+    executeSingleGraphQLQuery({
+      query: FIGHTER_REPOS_QUERY,
+      variables: {
+        login: params.left,
+      },
+      token: params.token,
+      now,
+      fetchFn,
+      signal: graphqlController.signal,
+    }),
+    executeSingleGraphQLQuery({
+      query: FIGHTER_ACTIVITY_QUERY,
+      variables: {
+        login: params.right,
+        from: window.from,
+        yearFrom,
+        to: window.to,
+      },
+      token: params.token,
+      now,
+      fetchFn,
+      signal: graphqlController.signal,
+    }),
+    executeSingleGraphQLQuery({
+      query: FIGHTER_REPOS_QUERY,
+      variables: {
+        login: params.right,
+      },
+      token: params.token,
+      now,
+      fetchFn,
+      signal: graphqlController.signal,
+    }),
+  ]).finally(() => {
+    clearTimeout(graphqlTimeoutHandle);
+  });
+
+  const results = [leftActivity, leftRepos, rightActivity, rightRepos];
+
+  for (const result of results) {
+    if (result.kind === "rate_limited") {
+      contribsController.abort();
+      return result.failure;
+    }
+  }
+
+  for (const result of results) {
+    if (result.kind === "unavailable") {
+      contribsController.abort();
+      return result.failure;
+    }
+  }
+
+  const missingSides = new Set<BattleSide>();
+  if (leftActivity.kind === "not_found" || leftRepos.kind === "not_found") {
+    missingSides.add("left");
+  }
+  if (rightActivity.kind === "not_found" || rightRepos.kind === "not_found") {
+    missingSides.add("right");
+  }
+
+  if (missingSides.size > 0) {
+    contribsController.abort();
+    return buildNotFoundError(missingSides, params.left, params.right);
+  }
+
+  if (
+    leftActivity.kind !== "ok" ||
+    leftRepos.kind !== "ok" ||
+    rightActivity.kind !== "ok" ||
+    rightRepos.kind !== "ok"
+  ) {
+    contribsController.abort();
+    return unavailableFailure(
+      "GitHub returned incomplete fighter statistics. Please try again.",
+    );
+  }
+
+  let leftProfile = mergeFighterQueryNodes(leftActivity.user, leftRepos.user, now);
+  let rightProfile = mergeFighterQueryNodes(rightActivity.user, rightRepos.user, now);
+
+  if (!leftProfile || !rightProfile) {
+    contribsController.abort();
+    return unavailableFailure(
+      "GitHub returned incomplete fighter statistics. Please try again.",
+    );
+  }
+
+  if (contribsPromise) {
+    const [leftContribs, rightContribs] = await contribsPromise;
+    leftProfile = applyPublicContribsEnrichment(leftProfile, leftContribs);
+    rightProfile = applyPublicContribsEnrichment(rightProfile, rightContribs);
   }
 
   return {

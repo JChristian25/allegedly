@@ -9,6 +9,14 @@ export type RoundKey =
   | "reach"
   | "tenure";
 
+export type BattleMode = "standard" | "grind" | "oss";
+
+export interface FighterArchetype {
+  id: string;
+  title: string;
+  tagline: string;
+}
+
 export type ContributionLevel =
   | "NONE"
   | "FIRST_QUARTILE"
@@ -129,6 +137,7 @@ export interface RawFighterProfile {
 
 export interface ScoredFighter extends RawFighterProfile {
   points: FighterPoints;
+  archetype: FighterArchetype;
 }
 
 export interface RoundResult {
@@ -156,6 +165,7 @@ export interface BattleWindow {
 }
 
 export interface BattleSuccessResponse {
+  mode: BattleMode;
   fighters: {
     left: ScoredFighter;
     right: ScoredFighter;
