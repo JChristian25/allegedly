@@ -21,6 +21,7 @@ import {
 import { playVictorySfx } from "@/lib/arcade-sfx";
 import { validateBattleSearchParams } from "@/lib/handles";
 import { saveRecentBattle } from "@/lib/history";
+import { trackStatEvent } from "@/lib/stats-client";
 import {
   BATTLE_MODE_CONFIGS,
   formatTenths,
@@ -264,6 +265,14 @@ function BattleArenaSession({
   const battleData = fetchState.status === "success" ? fetchState.data : null;
   const isBoardVisible = battleData !== null && (prefersReducedMotion || showdownDone);
   const instant = prefersReducedMotion || !animatedFinish;
+
+  useEffect(() => {
+    if (!battleData) return;
+    trackStatEvent(
+      "battle",
+      `${battleData.fighters.left.login.toLowerCase()}:${battleData.fighters.right.login.toLowerCase()}:${battleData.mode}`,
+    );
+  }, [battleData]);
 
   const handleShowdownComplete = useCallback((animated: boolean) => {
     setAnimatedFinish(animated);

@@ -16,6 +16,7 @@ import {
   Swords,
 } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
+import { trackStatEvent } from "@/lib/stats-client"
 import {
   beats,
   duration,
@@ -199,6 +200,11 @@ export function Player({
     },
     [clearClip, demo, picking, playing, ready, story]
   )
+
+  useEffect(() => {
+    if (demo) return
+    trackStatEvent("wrap", `${story.handle.toLowerCase()}:${story.year}`)
+  }, [demo, story.handle, story.year])
 
   useEffect(() => {
     const surface = canvas.current!

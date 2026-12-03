@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Archivo, JetBrains_Mono, Press_Start_2P } from "next/font/google";
+import { VisitBeacon } from "@/components/visit-beacon";
 import { cn } from "@/lib/utils";
 import "./globals.css";
 
@@ -70,6 +71,7 @@ export default function RootLayout({
       )}
     >
       <body className="relative min-h-svh bg-background text-foreground selection:bg-lime-400/25 selection:text-lime-200">
+        <VisitBeacon />
         {children}
       </body>
     </html>
